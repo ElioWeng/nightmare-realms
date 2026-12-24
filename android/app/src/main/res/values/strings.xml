@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">NightmareRealms</string>
+    <string name="title_activity_main">NightmareRealms</string>
+    <string name="package_name">com.elioweng.nightmarerealms</string>
+    <string name="custom_url_scheme">com.elioweng.nightmarerealms</string>
+</resources>

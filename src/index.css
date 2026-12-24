@@ -1,0 +1,511 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html, body, #root {
+  height: 100%;
+  margin: 0;
+  overscroll-behavior: none;
+  background: #050406;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none; /* iOS 长按不弹菜单/不选字，防摇杆断触 */
+}
+
+/* 暗黑液态玻璃（Liquid Glass / 暗红） */
+.glass {
+  background: linear-gradient(145deg, rgba(60, 12, 18, 0.42), rgba(12, 8, 14, 0.55));
+  backdrop-filter: blur(18px) saturate(1.35);
+  -webkit-backdrop-filter: blur(18px) saturate(1.35);
+  border: 1px solid rgba(255, 120, 120, 0.22);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    inset 0 -12px 28px rgba(120, 10, 20, 0.18),
+    0 18px 50px rgba(0, 0, 0, 0.65);
+}
+.glass-soft {
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.09), rgba(20, 10, 14, 0.38));
+  backdrop-filter: blur(14px) saturate(1.25);
+  -webkit-backdrop-filter: blur(14px) saturate(1.25);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 10px 30px rgba(0, 0, 0, 0.5);
+}
+
+/* 怪物靠近：暗红晕影（Vignette），强度由 JS 控制 opacity */
+.danger-vignette {
+  background:
+    radial-gradient(ellipse at center, transparent 42%, rgba(90, 0, 0, 0.55) 78%, rgba(30, 0, 0, 0.96) 100%);
+}
+.base-vignette {
+  background:
+    radial-gradient(ellipse at center, transparent 58%, rgba(0, 0, 0, 0.55) 100%);
+}
+
+/* 躲进衣柜：透过双开木门门缝偷看（左右木门板 + 中间竖直门缝，缝外 3D 画面可见） */
+.wardrobe-slit {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+}
+.wardrobe-door {
+  position: relative;
+  flex: 1 1 auto;
+  /* 深色木纹：竖向木纹条纹 + 木色渐变 + 向边缘压暗 */
+  background:
+    repeating-linear-gradient(90deg,
+      rgba(0, 0, 0, 0.28) 0 2px,
+      rgba(255, 190, 130, 0.05) 2px 4px,
+      transparent 4px 13px,
+      rgba(0, 0, 0, 0.16) 13px 15px,
+      transparent 15px 26px),
+    repeating-linear-gradient(90deg,
+      rgba(0, 0, 0, 0.10) 0 46px,
+      rgba(255, 200, 150, 0.035) 46px 92px),
+    linear-gradient(90deg, #170c06 0%, #2e1a0e 38%, #3d2413 72%, #241307 100%);
+}
+/* 内嵌门框凹槽：上下两块门芯板（凹槽阴影 + 高光边） */
+.wardrobe-door::before,
+.wardrobe-door::after {
+  content: '';
+  position: absolute;
+  left: 9%;
+  right: 9%;
+  border-radius: 6px;
+  background:
+    repeating-linear-gradient(90deg,
+      rgba(0, 0, 0, 0.22) 0 2px,
+      transparent 2px 11px,
+      rgba(255, 190, 130, 0.04) 11px 13px,
+      transparent 13px 22px),
+    linear-gradient(160deg, rgba(0, 0, 0, 0.42), rgba(70, 42, 20, 0.30) 55%, rgba(0, 0, 0, 0.5));
+  box-shadow:
+    inset 0 3px 10px rgba(0, 0, 0, 0.9),
+    inset 0 -2px 6px rgba(255, 190, 130, 0.10),
+    inset 3px 0 8px rgba(0, 0, 0, 0.75),
+    inset -3px 0 8px rgba(0, 0, 0, 0.75),
+    0 1px 0 rgba(255, 200, 150, 0.13),
+    0 -1px 0 rgba(0, 0, 0, 0.8);
+}
+.wardrobe-door::before { top: 7%; height: 38%; }
+.wardrobe-door::after { bottom: 7%; height: 38%; }
+/* 靠门缝一侧的门边：暖色漏光高光 + 门边厚度阴影 */
+.wardrobe-door-l {
+  box-shadow:
+    inset -3px 0 0 rgba(255, 196, 120, 0.5),
+    inset -14px 0 22px -6px rgba(0, 0, 0, 0.92),
+    inset 40px 0 70px -30px rgba(0, 0, 0, 0.85);
+}
+.wardrobe-door-r {
+  background:
+    repeating-linear-gradient(90deg,
+      rgba(0, 0, 0, 0.28) 0 2px,
+      rgba(255, 190, 130, 0.05) 2px 4px,
+      transparent 4px 13px,
+      rgba(0, 0, 0, 0.16) 13px 15px,
+      transparent 15px 26px),
+    repeating-linear-gradient(90deg,
+      rgba(255, 200, 150, 0.035) 0 46px,
+      rgba(0, 0, 0, 0.10) 46px 92px),
+    linear-gradient(270deg, #170c06 0%, #2e1a0e 38%, #3d2413 72%, #241307 100%);
+  box-shadow:
+    inset 3px 0 0 rgba(255, 196, 120, 0.5),
+    inset 14px 0 22px -6px rgba(0, 0, 0, 0.92),
+    inset -40px 0 70px -30px rgba(0, 0, 0, 0.85);
+}
+/* 门把手小圆点（黄铜） */
+.wardrobe-knob {
+  position: absolute;
+  top: 50%;
+  width: 15px;
+  height: 15px;
+  border-radius: 9999px;
+  transform: translateY(-50%);
+  background: radial-gradient(circle at 35% 30%, #f3d492, #a97c2f 55%, #4d3510 100%);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.85), inset 0 -2px 3px rgba(0, 0, 0, 0.6);
+}
+.wardrobe-door-l .wardrobe-knob { right: 16px; }
+.wardrobe-door-r .wardrobe-knob { left: 16px; }
+/* 中间门缝：透明，缝边缘暖色漏光（Ma 2026-12-23：原 20-34px 太小看不清，
+   加宽到约 14vw，能看清走廊与女鬼经过，仍保留躲藏压迫感） */
+.wardrobe-gap {
+  position: relative;
+  flex: 0 0 clamp(68px, 18vw, 130px);
+  box-shadow:
+    inset 6px 0 10px -3px rgba(255, 186, 105, 0.55),
+    inset -6px 0 10px -3px rgba(255, 186, 105, 0.55);
+}
+/* 上下极暗横梁阴影 */
+.wardrobe-beam {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 8vh;
+  pointer-events: none;
+}
+.wardrobe-beam-t {
+  top: 0;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.96), rgba(0, 0, 0, 0.55) 55%, transparent);
+}
+.wardrobe-beam-b {
+  bottom: 0;
+  background: linear-gradient(0deg, rgba(0, 0, 0, 0.96), rgba(0, 0, 0, 0.55) 55%, transparent);
+}
+
+/* 压迫感暗角：躲藏/黑暗时加深（opacity 由 JS 按 pressure 控制） */
+.pressure-vignette {
+  background:
+    radial-gradient(ellipse at center, transparent 26%, rgba(0, 0, 0, 0.72) 68%, rgba(0, 0, 0, 0.98) 100%);
+}
+
+@keyframes title-flicker {
+  0%, 100% { opacity: 1; }
+  92% { opacity: 1; }
+  93% { opacity: 0.45; }
+  94% { opacity: 1; }
+  96% { opacity: 0.65; }
+  97% { opacity: 1; }
+}
+.title-flicker { animation: title-flicker 7s infinite; }
+
+@keyframes pulse-red {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(200, 30, 30, 0.45), inset 0 1px 0 rgba(255,255,255,0.16); }
+  50% { box-shadow: 0 0 34px 6px rgba(200, 30, 30, 0.35), inset 0 1px 0 rgba(255,255,255,0.16); }
+}
+.pulse-red { animation: pulse-red 2.6s ease-in-out infinite; }
+
+@keyframes fade-up {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.fade-up { animation: fade-up 0.7s cubic-bezier(0.2, 0.8, 0.25, 1) both; }
+@keyframes settle-spring {
+  0% { opacity: 0; transform: translateY(56px) scale(0.92); }
+  55% { opacity: 1; transform: translateY(-8px) scale(1.015); }
+  75% { transform: translateY(3px) scale(0.998); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+.settle-spring { animation: settle-spring 0.85s cubic-bezier(0.2, 0.9, 0.3, 1.2) both; }
+
+@keyframes jumpscare-shake {
+  0% { transform: translate(0, 0) scale(1.02); }
+  20% { transform: translate(-7px, 4px) scale(1.05); }
+  40% { transform: translate(6px, -5px) scale(1.08); }
+  60% { transform: translate(-5px, -3px) scale(1.05); }
+  80% { transform: translate(4px, 5px) scale(1.03); }
+  100% { transform: translate(0, 0) scale(1); }
+}
+.jumpscare-shake { animation: jumpscare-shake 0.55s ease-out both; }
+
+/* 躲进铁皮更衣柜：横向百叶缝偷看（左右铁皮门 + 中间百叶条纹，缝间 3D 画面可见） */
+.locker-louver {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+}
+.locker-side {
+  position: relative;
+  flex: 1 1 auto;
+  /* 灰青漆面金属：竖向拉丝 + 锈渍 + 向边缘压暗 */
+  background:
+    repeating-linear-gradient(90deg,
+      rgba(0, 0, 0, 0.22) 0 2px,
+      rgba(200, 230, 210, 0.05) 2px 4px,
+      transparent 4px 15px),
+    radial-gradient(ellipse 60% 40% at 30% 78%, rgba(120, 70, 36, 0.35), transparent 70%),
+    radial-gradient(ellipse 45% 30% at 72% 18%, rgba(90, 60, 34, 0.28), transparent 70%),
+    linear-gradient(90deg, #101613 0%, #26322b 40%, #33443a 74%, #1a241e 100%);
+}
+.locker-side-r {
+  background:
+    repeating-linear-gradient(90deg,
+      rgba(0, 0, 0, 0.22) 0 2px,
+      rgba(200, 230, 210, 0.05) 2px 4px,
+      transparent 4px 15px),
+    radial-gradient(ellipse 55% 38% at 68% 82%, rgba(120, 70, 36, 0.32), transparent 70%),
+    linear-gradient(270deg, #101613 0%, #26322b 40%, #33443a 74%, #1a241e 100%);
+}
+/* 门板凹槽框（冲压成型感） */
+.locker-side::before {
+  content: '';
+  position: absolute;
+  left: 10%;
+  right: 10%;
+  top: 8%;
+  bottom: 8%;
+  border-radius: 8px;
+  box-shadow:
+    inset 0 3px 12px rgba(0, 0, 0, 0.9),
+    inset 0 -2px 6px rgba(200, 235, 215, 0.10),
+    inset 3px 0 9px rgba(0, 0, 0, 0.8),
+    inset -3px 0 9px rgba(0, 0, 0, 0.8),
+    0 1px 0 rgba(210, 240, 220, 0.12);
+}
+.locker-side-l {
+  box-shadow:
+    inset -3px 0 0 rgba(170, 235, 200, 0.4),
+    inset -16px 0 24px -6px rgba(0, 0, 0, 0.92),
+    inset 44px 0 76px -30px rgba(0, 0, 0, 0.85);
+}
+.locker-side-r {
+  box-shadow:
+    inset 3px 0 0 rgba(170, 235, 200, 0.4),
+    inset 16px 0 24px -6px rgba(0, 0, 0, 0.92),
+    inset -44px 0 76px -30px rgba(0, 0, 0, 0.85);
+}
+/* 中间百叶区：横向斜片条纹，片间透光缝露出 3D 画面 */
+.locker-center {
+  position: relative;
+  /* 百叶区加宽（原 120-240px），配合透光缝加宽看清外面 */
+  flex: 0 0 clamp(180px, 44vw, 340px);
+  overflow: hidden;
+}
+.locker-slats {
+  position: absolute;
+  inset: 0;
+  background:
+    repeating-linear-gradient(180deg,
+      #2c3a32 0 13px,
+      #46584c 13px 19px,
+      rgba(190, 240, 210, 0.4) 19px 22px,
+      transparent 22px 46px,
+      rgba(0, 0, 0, 0.55) 46px 52px);
+  box-shadow:
+    inset 14px 0 24px -8px rgba(0, 0, 0, 0.9),
+    inset -14px 0 24px -8px rgba(0, 0, 0, 0.9);
+}
+/* 双开门中间竖缝漏光 */
+.locker-seam {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 7px;
+  transform: translateX(-50%);
+  background: rgba(200, 245, 220, 0.28);
+  box-shadow: 0 0 12px 3px rgba(160, 235, 200, 0.25);
+}
+.locker-beam {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 8vh;
+  pointer-events: none;
+}
+.locker-beam-t {
+  top: 0;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.96), rgba(0, 0, 0, 0.55) 55%, transparent);
+}
+.locker-beam-b {
+  bottom: 0;
+  background: linear-gradient(0deg, rgba(0, 0, 0, 0.96), rgba(0, 0, 0, 0.55) 55%, transparent);
+}
+
+/* 细微胶片噪点（SVG 湍流，静态不闪） */
+.film-grain {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E");
+  mix-blend-mode: overlay;
+}
+
+/* 突脸暗角：四周全黑收拢，只剩中央惨白脸 */
+.jumpscare-vignette {
+  background: radial-gradient(ellipse at center, transparent 18%, rgba(0,0,0,0.72) 52%, rgba(0,0,0,0.99) 82%);
+  animation: jumpscare-darken 0.22s ease-out both;
+}
+@keyframes jumpscare-darken {
+  from { opacity: 0.25; }
+  to { opacity: 1; }
+}
+
+/* ================= 开场动画 IntroSplash（深色液态玻璃，约 3.6s） =================
+   时间轴：0–0.4 面板弹簧入场 / 0.15–1.7 线稿描绘+呼吸轮廓 / 0.55–2.15 标题高光扫过
+   2.8–3.4 背景毛玻璃 opacity 1→0、scale 1.04→1.0 透出预渲染主页/出生点，标题上移淡出。
+   全部 transform/opacity，backdrop-filter 只用背景一层。 */
+.intro-backdrop {
+  background:
+    radial-gradient(ellipse 90% 65% at 50% 38%, var(--intro-accent-soft, rgba(251,146,60,.3)) 0%, transparent 55%),
+    radial-gradient(ellipse at center, rgba(16, 10, 16, 0.72) 0%, rgba(5, 4, 6, 0.94) 78%, rgba(3, 2, 4, 0.98) 100%);
+  backdrop-filter: blur(18px) saturate(1.3);
+  -webkit-backdrop-filter: blur(18px) saturate(1.3);
+  animation: intro-backdrop 3.6s cubic-bezier(0.33, 0, 0.2, 1) both;
+  will-change: opacity, transform;
+}
+@keyframes intro-backdrop {
+  0% { opacity: 0; transform: scale(1); }
+  11% { opacity: 1; }
+  78% { opacity: 1; transform: scale(1.04); } /* 2.8s：开始淡出 */
+  94% { opacity: 0; transform: scale(1); }    /* 3.4s：完全透出下层 */
+  100% { opacity: 0; transform: scale(1); }
+}
+.intro-halo {
+  background: radial-gradient(circle, var(--intro-glow, rgba(220,38,38,.45)) 0%, transparent 65%);
+  animation: intro-breathe 1.7s ease-in-out infinite alternate;
+  will-change: opacity, transform;
+}
+@keyframes intro-breathe {
+  from { opacity: 0.35; transform: translate(-50%, -50%) scale(0.92); }
+  to { opacity: 0.75; transform: translate(-50%, -50%) scale(1.06); }
+}
+.intro-panel {
+  background: linear-gradient(150deg, rgba(255, 255, 255, 0.10), rgba(18, 10, 16, 0.42) 55%, rgba(8, 5, 10, 0.55));
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    inset 0 -18px 36px rgba(0, 0, 0, 0.35),
+    0 24px 70px rgba(0, 0, 0, 0.7),
+    0 0 44px var(--intro-accent-soft, rgba(251,146,60,.3));
+  animation: intro-panel 3.6s cubic-bezier(0.33, 0, 0.2, 1) both;
+  will-change: opacity, transform;
+}
+@keyframes intro-panel {
+  0% { opacity: 0; transform: translateY(22px) scale(0.955); }
+  11% { opacity: 1; transform: translateY(-2px) scale(1.006); } /* 弹簧过冲 */
+  17% { transform: translateY(0) scale(1); }
+  78% { opacity: 1; transform: translateY(0) scale(1); }
+  94% { opacity: 0; transform: translateY(-30px) scale(0.985); } /* 标题上移淡出 */
+  100% { opacity: 0; transform: translateY(-30px) scale(0.985); }
+}
+/* 建筑线稿描绘入场（pathLength=100 统一归一） */
+.intro-draw {
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  animation: intro-draw 1.45s cubic-bezier(0.4, 0, 0.25, 1) forwards;
+}
+@keyframes intro-draw {
+  to { stroke-dashoffset: 0; }
+}
+.intro-fade-in {
+  opacity: 0;
+  animation: intro-fade-in 1.1s ease 0.5s forwards;
+}
+@keyframes intro-fade-in {
+  to { opacity: 0.75; }
+}
+/* 线稿双层视差：远景/建筑反向慢移，收尾归位 */
+.intro-parallax-back { animation: intro-parallax-back 3.6s ease-in-out both; }
+.intro-parallax-front { animation: intro-parallax-front 3.6s ease-in-out both; }
+@keyframes intro-parallax-back {
+  0% { transform: translateX(-7px); }
+  78% { transform: translateX(6px); }
+  100% { transform: translateX(0); }
+}
+@keyframes intro-parallax-front {
+  0% { transform: translateX(6px) translateY(3px); }
+  78% { transform: translateX(-5px) translateY(0); }
+  100% { transform: translateX(0) translateY(0); }
+}
+/* 女鬼呼吸漂浮 + 光晕呼吸 */
+.intro-ghost {
+  transform-box: fill-box;
+  transform-origin: 50% 60%;
+  animation: intro-ghost 1.7s ease-in-out infinite alternate;
+}
+@keyframes intro-ghost {
+  from { transform: translateY(2.5px) scale(0.985); opacity: 0.88; }
+  to { transform: translateY(-3.5px) scale(1.02); opacity: 1; }
+}
+.intro-ghost-halo {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: intro-ghost-halo 1.7s ease-in-out infinite alternate;
+}
+@keyframes intro-ghost-halo {
+  from { transform: scale(0.9); opacity: 0.55; }
+  to { transform: scale(1.12); opacity: 1; }
+}
+/* 窗光：逐个亮起后微闪 */
+.intro-window {
+  fill: var(--intro-accent, #fb923c);
+  opacity: 0;
+  animation: intro-window 1.9s ease-in-out forwards;
+}
+@keyframes intro-window {
+  0% { opacity: 0; }
+  18% { opacity: 0.95; }
+  30% { opacity: 0.35; }
+  44% { opacity: 0.9; }
+  100% { opacity: 0.78; }
+}
+.intro-cross {
+  opacity: 0;
+  animation: intro-fade-in 0.9s ease 0.8s forwards;
+}
+.intro-mist { animation: intro-mist 3.6s ease-in-out both; }
+.intro-mist-late { animation-delay: 0.4s; }
+@keyframes intro-mist {
+  0% { transform: translateX(-14px); opacity: 0.4; }
+  78% { transform: translateX(12px); opacity: 1; }
+  100% { transform: translateX(16px); opacity: 0.6; }
+}
+/* 标题高光扫过 */
+.intro-title {
+  background: linear-gradient(100deg,
+    rgba(255, 241, 242, 0.92) 18%,
+    #ffffff 34%,
+    var(--intro-accent, #fb923c) 48%,
+    #ffffff 60%,
+    rgba(254, 205, 211, 0.9) 82%);
+  background-size: 230% 100%;
+  background-position: 112% 0;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 0 22px var(--intro-glow, rgba(220,38,38,.45)));
+  animation: intro-title-in 0.7s cubic-bezier(0.2, 0.9, 0.3, 1) 0.35s both,
+             intro-shine 1.7s ease-in-out 0.6s both;
+}
+@keyframes intro-title-in {
+  from { opacity: 0; transform: translateY(12px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes intro-shine {
+  from { background-position: 112% 0; }
+  to { background-position: -12% 0; }
+}
+.intro-subtitle {
+  animation: intro-fade-up 0.8s cubic-bezier(0.2, 0.8, 0.25, 1) 0.7s both;
+}
+@keyframes intro-fade-up {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.intro-progress {
+  background: linear-gradient(90deg, transparent, var(--intro-accent, #fb923c));
+  transform-origin: left center;
+  animation: intro-progress 2.8s cubic-bezier(0.3, 0, 0.3, 1) both;
+}
+@keyframes intro-progress {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+.intro-skip-btn {
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.12), rgba(16, 10, 16, 0.45));
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 10px 28px rgba(0, 0, 0, 0.55);
+  animation: intro-fade-up 0.6s ease 0.45s both;
+}
+.intro-hint {
+  animation: intro-fade-up 0.8s ease 1s both;
+}
+/* 主页核心卡片：开场期间预偏移，淡出最后阶段弹簧回弹（WAAPI 真弹簧，见 IntroSplash.tsx） */
+.intro-cards-pending .intro-card {
+  transform: translateY(16px);
+  opacity: 0.5;
+}
+.intro-card-spring {
+  animation: intro-card-spring 0.7s cubic-bezier(0.22, 1.25, 0.36, 1) both;
+}
+@keyframes intro-card-spring {
+  from { transform: translateY(16px); opacity: 0.5; }
+  to { transform: translateY(0); opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .intro-backdrop, .intro-panel, .intro-halo, .intro-ghost, .intro-ghost-halo,
+  .intro-parallax-back, .intro-parallax-front, .intro-mist, .intro-title,
+  .intro-subtitle, .intro-progress, .intro-skip-btn, .intro-hint {
+    animation: none;
+  }
+  .intro-draw { animation: none; stroke-dashoffset: 0; }
+  .intro-fade-in, .intro-window, .intro-cross { animation: none; opacity: 0.85; }
+  .intro-title { background-position: 50% 0; }
+}

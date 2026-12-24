@@ -1,0 +1,1329 @@
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { repeatMat } from './textures';
+import {
+  hasLineOfSight, buildSideExit, buildSwitchPoint, buildAlarmLamp,
+  type AuditMesh, type Builder, type CastleData, type GhostSpawnCandidate,
+  type KeyItem, type KeySpot, type MapRoom, type NoteItem, type RoomDoor,
+  type Standable, type Wardrobe, type Waypoint,
+} from './castle';
+
+/**
+ * 午夜废弃学校——U字形 5 层教学楼 60×38m（x -30..30，z -19..19，北 z=-19）。
+ * 北主楼 z[-19,-8]（教室 z[-19,-11.5] + 走廊 z[-11.5,-8]，中央楼梯 x[-4,4]），
+ * 西翼 x[-30,-20] / 东翼 x[20,30]（教室+走廊），中庭 x[-20,20] z[-8,15]，
+ * 南校门 z=15 铁闸，出生中庭升旗台。层净高 3.6+板 0.4=4.0，主体 20m+护栏。
+ * 每层 8 间共 40 间（北4+西2+东2），门洞 2.5×1.5m 发光门牌 101-508。
+ * 钥匙每层 2 把指定房间、房内位置每局随机（候选点池）。
+ */
+export const SCHOOL_F = 4;
+const F = SCHOOL_F;
+const FLOORS = 5;
+
+interface RoomDef {
+  code: string; name: string; type: string; floor: number;
+  x0: number; x1: number; z0: number; z1: number;
+  door: { x: number; z: number; nx: number; nz: number };
+}
+const NORTH_X: [number, number][] = [[-30, -16], [-16, -4], [4, 16], [16, 30]];
+const FLOOR_ROOMS: [string, string, string][][] = [
+  [['101', '教务处', 'office'], ['102', '档案室', 'archive'], ['103', '德育处', 'office'], ['104', '配电监控室', 'monitor'],
+   ['105', '食堂', 'canteen'], ['106', '后厨储藏室', 'storage'], ['107', '医务室', 'medical'], ['108', '体育器材室', 'gym']],
+  [['201', '高一（1）班', 'classroom'], ['202', '高一（2）班', 'classroom'], ['203', '高一（3）班', 'classroom'], ['204', '教师办公室', 'office'],
+   ['205', '高一（4）班', 'classroom'], ['206', '图书阅览室', 'library'], ['207', '高一（5）班', 'classroom'], ['208', '广播站', 'broadcast']],
+  [['301', '高二（1）班', 'classroom'], ['302', '高二（2）班', 'classroom'], ['303', '高二（3）班', 'classroom'], ['304', '艺术教研室', 'office'],
+   ['305', '美术画室', 'art'], ['306', '画材储藏室', 'storage'], ['307', '音乐钢琴室', 'music'], ['308', '多媒体教室', 'computer']],
+  [['401', '高三（1）班', 'classroom'], ['402', '高三（2）班', 'classroom'], ['403', '化学实验室', 'lab'], ['404', '物理实验室', 'lab'],
+   ['405', '生物实验室', 'lab'], ['406', '标本陈列室', 'specimen'], ['407', '微机室', 'computer'], ['408', '试剂储藏室', 'storage']],
+  [['501', '校长室', 'principal'], ['502', '校史馆', 'history'], ['503', '心理辅导室', 'counsel'], ['504', '会议室', 'meeting'],
+   ['505', '废弃旧教室', 'oldclass'], ['506', '杂物器材室', 'storage'], ['507', '天台通道', 'roofdoor'], ['508', '顶层电控室', 'electric']],
+];
+/** 钥匙指定房间（每层 2 把，房内位置随机） */
+const KEY_ROOMS = ['107', '104', '204', '208', '305', '307', '403', '406', '501', '508'];
+
+function buildRooms(): RoomDef[] {
+  const rooms: RoomDef[] = [];
+  for (let f = 0; f < FLOORS; f++) {
+    const defs = FLOOR_ROOMS[f];
+    for (let i = 0; i < 4; i++) {
+      const [code, name, type] = defs[i];
+      const [x0, x1] = NORTH_X[i];
+      rooms.push({
+        code, name, type, floor: f, x0, x1, z0: -19, z1: -11.5,
+        door: { x: (x0 + x1) / 2 + (i % 2 ? -2.5 : 2.5), z: -11.5, nx: 0, nz: 1 },
+      });
+    }
+    // 西翼两间：105/205... x[-30,-23]，门朝东走廊
+    const [c5, n5, t5] = defs[4];
+    rooms.push({
+      code: c5, name: n5, type: t5, floor: f, x0: -30, x1: -23, z0: -8, z1: 2,
+      door: { x: -23, z: -3, nx: 1, nz: 0 },
+    });
+    const [c6, n6, t6] = defs[5];
+    rooms.push({
+      code: c6, name: n6, type: t6, floor: f, x0: -30, x1: -23, z0: 2, z1: 9,
+      door: { x: -23, z: 5.5, nx: 1, nz: 0 },
+    });
+    // 东翼两间
+    const [c7, n7, t7] = defs[6];
+    rooms.push({
+      code: c7, name: n7, type: t7, floor: f, x0: 23, x1: 30, z0: -8, z1: 2,
+      door: { x: 23, z: -3, nx: -1, nz: 0 },
+    });
+    const [c8, n8, t8] = defs[7];
+    rooms.push({
+      code: c8, name: n8, type: t8, floor: f, x0: 23, x1: 30, z0: 2, z1: 9,
+      door: { x: 23, z: 5.5, nx: -1, nz: 0 },
+    });
+  }
+  return rooms;
+}
+const ROOMS = buildRooms();
+
+/** 三组楼梯：西端/东端/北中央，双跑折返贯通 1-5F */
+interface StairDef {
+  name: string; x0: number; x1: number; z0: number; z1: number;
+  entryZ: number; // 入口平台南端 z（A跑自此向北升，B跑回南端到上层）
+  land: number; run: number;
+}
+const STAIRS: StairDef[] = [
+  { name: '西端楼梯', x0: -30, x1: -23, z0: 9, z1: 15, entryZ: 15, land: 1.2, run: 3.6 },
+  { name: '东端楼梯', x0: 23, x1: 30, z0: 9, z1: 15, entryZ: 15, land: 1.2, run: 3.6 },
+  { name: '北中央楼梯', x0: -4, x1: 4, z0: -19, z1: -11.5, entryZ: -11.5, land: 1.5, run: 4.5 },
+];
+const ST = { steps: 12 }; // 每跑升 2m，12 级，踏步高 0.167
+function stairLocal(s: StairDef, x: number, z: number): { u: number; v: number } | null {
+  if (x < s.x0 || x > s.x1 || z < s.z0 || z > s.z1) return null;
+  return { u: s.entryZ - z, v: x - s.x0 }; // u 自入口向北 0..len
+}
+function flightH(s: StairDef, u: number, base: number, dir: 1 | -1): number[] {
+  const w = dir === 1 ? u - s.land : s.land + s.run - u;
+  const idx = Math.max(0, Math.min(ST.steps - 1, Math.floor((w / s.run) * ST.steps)));
+  return [base + ((idx + 1) / ST.steps) * 2, base + (w / s.run) * 2];
+}
+export function schoolGroundCandidates(
+  x: number, z: number, standables: Standable[], includeFurniture = true,
+): number[] {
+  const out: number[] = [];
+  let handled = false;
+  for (const s of STAIRS) {
+    const loc = stairLocal(s, x, z);
+    if (!loc) continue;
+    handled = true;
+    const { u, v } = loc;
+    const w = s.x1 - s.x0;
+    const mid = w / 2;
+    if (u <= s.land) {
+      for (let f = 0; f < FLOORS; f++) out.push(f * F); // 入口/到达平台叠合
+    } else if (u >= s.land + s.run) {
+      for (let f = 0; f < FLOORS - 1; f++) out.push(f * F + 2); // 折返平台
+    } else if (v < mid - 0.35) {
+      for (let f = 0; f < FLOORS - 1; f++) out.push(...flightH(s, u, f * F, 1));
+    } else if (v > mid + 0.35) {
+      for (let f = 0; f < FLOORS - 1; f++) out.push(...flightH(s, u, f * F + 2, -1));
+    } else {
+      out.push(0); // 井道坠落
+    }
+    break;
+  }
+  if (!handled) {
+    const inCourtyard = x > -20 && x < 20 && z > -8 && z < 15;
+    if (inCourtyard) out.push(0);
+    else for (let f = 0; f < FLOORS; f++) out.push(f * F);
+  }
+  if (includeFurniture) {
+    for (const s of standables) {
+      const dx = x - s.cx, dz = z - s.cz;
+      if (dx * dx + dz * dz > 16) continue;
+      const lx = dx * s.cos - dz * s.sin;
+      const lz = dx * s.sin + dz * s.cos;
+      if (Math.abs(lx) <= s.hw + 0.12 && Math.abs(lz) <= s.hd + 0.12) out.push(s.topY);
+    }
+  }
+  return out;
+}
+
+export function buildSchool(b: Builder): CastleData {
+  const m = b.mats;
+  const doors: { floor: number; x: number; z: number; nx: number; nz: number }[] = [];
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: 0x36444e, roughness: 0.25, metalness: 0.15, transparent: true, opacity: 0.55,
+    emissive: 0x2c3c50, emissiveIntensity: 0.35, side: THREE.DoubleSide,
+  });
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x3a332c, roughness: 0.86, metalness: 0.5, envMapIntensity: 0.55 }); // 生锈暗铁掉漆：窗框/扶手/踢脚线/防滑条
+  // 红砖 PBR（程序化：砖缝/剥落/水渍/霉斑，参考图旧教学楼）
+  const brickMat = (() => {
+    const cv = document.createElement('canvas');
+    cv.width = 512; cv.height = 512;
+    const ctx = cv.getContext('2d')!;
+    ctx.fillStyle = '#4e4c4a'; ctx.fillRect(0, 0, 512, 512);
+    const bh = 21, bw = 64;
+    for (let row = 0; row * bh < 512; row++) {
+      const off = row % 2 ? -bw / 2 : 0;
+      for (let col = -1; col * bw < 512 + bw; col++) {
+        const v = ((row * 37 + col * 17) % 23) / 23;
+        const r = 86 + v * 24, g = 62 + v * 15, bl = 58 + v * 13; // 低饱和暗红砖压冷色调
+        ctx.fillStyle = `rgb(${r | 0},${g | 0},${bl | 0})`;
+        ctx.fillRect(off + col * bw + 2, row * bh + 2, bw - 4, bh - 4);
+        if ((row * 13 + col * 7) % 11 === 0) { // 剥落露灰
+          ctx.fillStyle = 'rgba(128,132,134,0.5)';
+          ctx.fillRect(off + col * bw + 8, row * bh + 4, bw * 0.45, bh - 8);
+        }
+      }
+    }
+    for (let i = 0; i < 46; i++) { // 水渍霉斑
+      const x = (i * 97) % 512, y = (i * 61) % 512;
+      const grad = ctx.createRadialGradient(x, y, 2, x, y, 26 + (i % 5) * 14);
+      grad.addColorStop(0, i % 3 ? 'rgba(30,34,38,0.34)' : 'rgba(44,52,58,0.30)');
+      grad.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(x - 90, y - 90, 180, 180);
+    }
+    const tex = new THREE.CanvasTexture(cv);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 8;
+    return new THREE.MeshStandardMaterial({ map: tex, color: 0xb4bec6, roughness: 0.94, metalness: 0 });
+  })();
+  const brickRepeat = (rx: number, ry: number) => {
+    const mat = brickMat.clone();
+    mat.map = brickMat.map!.clone();
+    mat.map.needsUpdate = true;
+    mat.map.repeat.set(rx, ry);
+    return mat;
+  };
+  const rustMat = new THREE.MeshStandardMaterial({ color: 0x5e3d2c, roughness: 0.85, metalness: 0.45 });
+  const greenGlass = new THREE.MeshStandardMaterial({
+    color: 0x0d2a18, emissive: 0x1fae57, emissiveIntensity: 0.42, roughness: 0.4, side: THREE.DoubleSide,
+  });
+
+  const slab = (x0: number, x1: number, z0: number, z1: number, topY: number) => {
+    const w = x1 - x0, d = z1 - z0;
+    if (w < 0.05 || d < 0.05) return;
+    const mats = [m.stone, m.stone,
+      repeatMat(m.floor, Math.max(0.6, w / 2.6), Math.max(0.6, d / 2.6)),
+      repeatMat(m.ceiling, Math.max(0.6, w / 2.8), Math.max(0.6, d / 2.8)),
+      m.stone, m.stone];
+    b.box(w, 0.4, d, mats, (x0 + x1) / 2, topY - 0.2, (z0 + z1) / 2);
+  };
+  const wallX = (z: number, x0: number, x1: number, f: number,
+    gaps: [number, number][] = [], mat = m.plaster) => {
+    b.wall('x', z, x0, x1, f * F, gaps.map(([c, w]) => [c - w / 2, c + w / 2] as [number, number]),
+      mat, 0.36, { height: F, doorH: 2.5 });
+    for (const [c] of gaps) doors.push({ floor: f, x: c, z, nx: 0, nz: 1 });
+  };
+  const wallZ = (x: number, z0: number, z1: number, f: number,
+    gaps: [number, number][] = [], mat = m.plaster) => {
+    b.wall('z', x, z0, z1, f * F, gaps.map(([c, w]) => [c - w / 2, c + w / 2] as [number, number]),
+      mat, 0.36, { height: F, doorH: 2.5 });
+    for (const [c] of gaps) doors.push({ floor: f, x, z: c, nx: 1, nz: 0 });
+  };
+  /** 窗户：窗框+积灰玻璃（部分破裂露黑洞），贴墙面 */
+  const windowUnit = (x: number, y: number, z: number, ry: number, broken: boolean) => {
+    const g = new THREE.Group();
+    g.position.set(x, y, z); g.rotation.y = ry;
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(1.7, 1.7, 0.09), darkMat);
+    g.add(frame);
+    const glass = new THREE.Mesh(new THREE.PlaneGeometry(1.52, 1.52),
+      broken ? new THREE.MeshBasicMaterial({ color: 0x05070c, side: THREE.DoubleSide }) : glassMat);
+    glass.position.z = 0.055; g.add(glass);
+    const barV = new THREE.Mesh(new THREE.BoxGeometry(0.05, 1.52, 0.03), darkMat);
+    barV.position.z = 0.07; g.add(barV);
+    const barH = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.05, 0.03), darkMat);
+    barH.position.z = 0.07; g.add(barH);
+    b.group.add(g);
+  };
+  /** 走廊朝中庭低护栏 + 残损窗框柱 */
+  const railing = (x0: number, z0: number, x1: number, z1: number, f: number) => {
+    const y = f * F;
+    const len = Math.hypot(x1 - x0, z1 - z0);
+    const ry = Math.atan2(x1 - x0, z1 - z0);
+    const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
+    const wall = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.02, len), repeatMat(m.plaster, len / 3.2, 0.34)); // 走廊护栏水泥抹灰
+    wall.position.set(cx, y + 0.51, cz); wall.rotation.y = ry;
+    wall.castShadow = true; wall.receiveShadow = true;
+    b.group.add(wall);
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.07, len), darkMat);
+    rail.position.set(cx, y + 1.06, cz); rail.rotation.y = ry;
+    b.group.add(rail);
+    // 残损窗框柱（仰视透视的竖线）
+    const n = Math.floor(len / 3);
+    for (let i = 0; i <= n; i++) {
+      const t = n === 0 ? 0 : i / n;
+      const px = x0 + (x1 - x0) * t, pz = z0 + (z1 - z0) * t;
+      if ((i + f) % 4 === 3) continue; // 个别缺失
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.5, 0.14), darkMat);
+      post.position.set(px, y + 2.3, pz);
+      b.group.add(post);
+    }
+    const hw = Math.abs(x1 - x0) / 2 + 0.12, hd = Math.abs(z1 - z0) / 2 + 0.12;
+    b.colliders.push({
+      minX: cx - hw, maxX: cx + hw, minZ: cz - hd, maxZ: cz + hd,
+      minY: y, maxY: y + 1.06, blocksSight: false, tag: 'rail',
+    });
+  };
+
+  // ---------- 地面/中庭/升旗台/校门 ----------
+  slab(-30, 30, -19, 19, 0);
+  {
+    // 升旗台 + 旗杆（出生点旁）
+    b.box(4.4, 0.35, 3.2, repeatMat(m.stone, 1.4, 0.5), 0, 0.17, 3, { collide: true, shadow: true });
+    b.box(3.4, 0.35, 2.4, repeatMat(m.stone, 1.1, 0.5), 0, 0.5, 3, { collide: true });
+    b.registerStandable(0, 3, 1.7, 1.2, 0, 0.68);
+    b.box(1.1, 1.15, 1.1, repeatMat(m.stone, 0.5, 0.5), 0, 1.2, 3, { collide: true, shadow: true }); // 石基座
+    b.cyl(0.04, 0.065, 13.5, rustMat, 0, 8.4, 3, { seg: 8 }); // 生锈旗杆（无旗）
+    const finial = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 8), rustMat);
+    finial.position.set(0, 15.2, 3);
+    b.group.add(finial);
+    // 中庭开裂混凝土地面 + 水洼反光 + 杂草
+    {
+      const cv = document.createElement('canvas');
+      cv.width = 512; cv.height = 512;
+      const ctx = cv.getContext('2d')!;
+      ctx.fillStyle = '#4c4c4a'; ctx.fillRect(0, 0, 512, 512);
+      for (let i = 0; i < 2600; i++) {
+        ctx.fillStyle = `rgba(${30 + (i % 40)},${30 + (i % 36)},${28 + (i % 30)},0.25)`;
+        ctx.fillRect((i * 73) % 512, (i * 131) % 512, 3, 3);
+      }
+      ctx.strokeStyle = 'rgba(18,18,18,0.75)'; ctx.lineWidth = 2;
+      for (let i = 0; i < 22; i++) { // 裂缝
+        ctx.beginPath();
+        let x = (i * 89) % 512, y2 = (i * 57) % 512;
+        ctx.moveTo(x, y2);
+        for (let j = 0; j < 6; j++) { x += ((i + j * 13) % 41) - 20; y2 += ((i * 3 + j * 17) % 41) - 8; ctx.lineTo(x, y2); }
+        ctx.stroke();
+      }
+      ctx.strokeStyle = 'rgba(20,20,20,0.55)'; ctx.lineWidth = 5;
+      ctx.strokeRect(0, 0, 512, 512);
+      const tex = new THREE.CanvasTexture(cv);
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(7, 4);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = 8;
+      const ground = new THREE.Mesh(new THREE.PlaneGeometry(40, 23),
+        new THREE.MeshStandardMaterial({ map: tex, roughness: 0.96 }));
+      ground.rotation.x = -Math.PI / 2;
+      ground.position.set(0, 0.015, 3.5);
+      ground.receiveShadow = true;
+      b.group.add(ground);
+      const puddleMat = new THREE.MeshStandardMaterial({
+        color: 0x2c3844, roughness: 0.08, metalness: 0.55, transparent: true, opacity: 0.82,
+      });
+      for (const [px, pz, pr] of [[-9, 8, 2.6], [8.5, 10, 2.1], [-5, -3, 1.7], [12, 1, 1.5], [3, 12.5, 1.8]] as const) {
+        const puddle = new THREE.Mesh(new THREE.CircleGeometry(pr, 20), puddleMat);
+        puddle.rotation.x = -Math.PI / 2;
+        puddle.position.set(px, 0.03, pz);
+        puddle.scale.y = 0.55;
+        b.group.add(puddle);
+      }
+      const weedMat = new THREE.MeshStandardMaterial({
+        color: 0x3d4a2c, roughness: 1, side: THREE.DoubleSide,
+      });
+      for (let i = 0; i < 90; i++) {
+        const wx = -19 + ((i * 47) % 380) / 10;
+        const wz = -7 + ((i * 83) % 210) / 10;
+        if (Math.abs(wx) < 3 && Math.abs(wz - 3) < 2.4) continue;
+        const h = 0.3 + (i % 5) * 0.09;
+        for (const ry of [i * 0.7, i * 0.7 + Math.PI / 2]) {
+          const blade = new THREE.Mesh(new THREE.PlaneGeometry(0.42, h), weedMat);
+          blade.position.set(wx, h / 2, wz);
+          blade.rotation.y = ry;
+          b.group.add(blade);
+        }
+      }
+    }
+    // 南校门铁闸 + 门柱 + 校名牌
+    for (const sx of [-1, 1]) {
+      b.box(0.8, 3.6, 0.8, m.stone, sx * 3.1, 1.8, 15, { collide: true, shadow: true });
+      b.box(1.05, 0.3, 1.05, m.stone, sx * 3.1, 3.72, 15);
+    }
+    b.box(7, 0.5, 0.4, m.stone, 0, 3.55, 15);
+  }
+  const gateChains = new THREE.Group();
+  {
+    for (let i = 0; i < 11; i++) {
+      const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 3.1, 6), darkMat);
+      bar.position.set(-2.5 + i * 0.5, 1.55, 15);
+      gateChains.add(bar);
+    }
+    for (const y of [0.5, 1.6, 2.7]) {
+      const railBar = new THREE.Mesh(new THREE.BoxGeometry(5.4, 0.09, 0.09), darkMat);
+      railBar.position.set(0, y, 15);
+      gateChains.add(railBar);
+    }
+    const lock = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.42, 0.16),
+      new THREE.MeshStandardMaterial({ color: 0x8a743c, metalness: 0.8, roughness: 0.45 }));
+    lock.position.set(0, 1.45, 14.88);
+    gateChains.add(lock);
+    b.group.add(gateChains);
+    b.invisibleCollider(-2.7, 2.7, 14.8, 15.2, 0, 3.2, 'gate');
+  }
+
+  // ---------- 楼体结构（逐层） ----------
+  for (let f = 0; f < FLOORS; f++) {
+    const y = f * F;
+    // 楼板（2F 起）：北主楼+东西翼，中庭通天；楼梯井开口
+    if (f > 0) {
+      slab(-30, -4, -19, -8, y); slab(4, 30, -19, -8, y);
+      slab(-4, 4, -12.6, -8, y); // 中央梯入口平台上方走廊衔接
+      slab(-30, -20, -8, 9, y); slab(20, 30, -8, 9, y);
+      slab(-23, -20, 9, 15, y); slab(20, 23, 9, 15, y); // 翼走廊南段
+      slab(-30, -23, 13.6, 15, y); slab(23, 30, 13.6, 15, y); // 翼梯入口平台
+    }
+    // 外墙
+    wallX(-19, -30, 30, f, [], brickRepeat(15, 1));
+    wallZ(-30, -19, 15, f, [], brickRepeat(8.5, 1));
+    wallZ(30, -19, 15, f, [], brickRepeat(8.5, 1));
+    if (f === 0) wallX(15, -30, 30, f, [[0, 5.4]], brickRepeat(15, 1)); // 南墙校门洞
+    else wallX(15, -30, -20, f, [], brickRepeat(2.5, 1)), wallX(15, 20, 30, f, [], brickRepeat(2.5, 1));
+    // 外墙内侧水泥衬面：外立面红砖保留，室内面全旧化水泥（避开窗洞分段贴）
+    {
+      const lin = (w: number, h: number, d: number, x: number, yy: number, z: number) =>
+        b.box(w, h, d, repeatMat(m.plaster, Math.max(0.6, Math.max(w, d) / 3.2), h / 3), x, yy, z);
+      // 北墙内侧（窗 x=-27..27 步6，窗洞 y+1.35..3.05）
+      lin(60, 1.35, 0.05, 0, y + 0.675, -18.79);
+      lin(60, F - 3.05, 0.05, 0, y + (3.05 + F) / 2, -18.79);
+      for (let x = -30; x < 30; x += 6) lin(4.3, 1.7, 0.05, x + 2.15 + (x === -30 ? 0.85 : 0), y + 2.2, -18.79);
+      // 翼外墙内侧（窗 z=-5..11.5 步5.5）
+      for (const sx of [-1, 1]) {
+        lin(0.05, 1.35, 34, sx * 29.79, y + 0.675, -2);
+        lin(0.05, F - 3.05, 34, sx * 29.79, y + (3.05 + F) / 2, -2);
+        for (let z = -19; z < 15; z += 5.5) lin(0.05, 1.7, 3.8, sx * 29.79, y + 2.2, z + 1.9);
+      }
+      // 翼南端墙内侧
+      lin(10, F, 0.05, -25, y + F / 2, 14.79);
+      lin(10, F, 0.05, 25, y + F / 2, 14.79);
+    }
+    // 北教室南墙（门洞）+ 教室隔墙
+    const northDoors = ROOMS.filter((r) => r.floor === f && r.z1 === -11.5)
+      .map((r) => [r.door.x, 1.5] as [number, number]);
+    wallX(-11.5, -30, -4, f, northDoors.filter(([c]) => c < -4));
+    wallX(-11.5, 4, 30, f, northDoors.filter(([c]) => c > 4));
+    wallX(-11.5, -4, 4, f, [[0, 1.8]]); // 中央楼梯门
+    for (const wx of [-16, 16]) wallZ(wx, -19, -11.5, f);
+    wallZ(-4, -19, -11.5, f); wallZ(4, -19, -11.5, f);
+    // 翼教室东/西墙（门洞）+ 隔墙
+    wallZ(-23, -8, 9, f, [[-3, 1.5], [5.5, 1.5]]);
+    wallZ(23, -8, 9, f, [[-3, 1.5], [5.5, 1.5]]);
+    wallX(2, -30, -23, f); wallX(2, 23, 30, f);
+    wallX(9, -30, -23, f); wallX(9, 23, 30, f); // 翼梯北墙
+    wallZ(-23, 9, 15, f, [[14.3, 1.4]]); // 西梯入口（平台侧）
+    wallZ(23, 9, 15, f, [[14.3, 1.4]]); // 东梯入口
+    // 中庭西/东翼立面：不砌整面实墙（曾用 plaster 实墙把窗格/墙垛全埋住，
+    // 中庭看过去是整片黄绿污渍墙）。与北楼一致：1F 拱廊开敞，
+    // 2F 起红砖窗间墙垛+大窗格+低护栏（见下方 facade 段）。
+    wallX(-8, -30, -23, f); wallX(-8, 23, 30, f); // 翼教室北墙
+    // 厕所（北走廊两端）：隔墙+门洞
+    wallZ(-26, -11.5, -8, f, [[-9.75, 1.5]]);
+    wallZ(26, -11.5, -8, f, [[-9.75, 1.5]]);
+    // 走廊护栏（2F 起朝中庭）
+    if (f > 0) {
+      railing(-20, -8, 20, -8, f);
+      railing(-20, -8, -20, 15, f);
+      railing(20, -8, 20, 15, f);
+      // 红砖立面：窗间墙垛+横梁，大窗洞多破损黑洞、少数诡异绿光（参考图）
+      b.box(40, 0.45, 0.34, brickRepeat(10, 0.3), 0, y + 3.55, -8);
+      b.box(0.34, 0.45, 23, brickRepeat(6, 0.3), -20, y + 3.55, 3.5);
+      b.box(0.34, 0.45, 23, brickRepeat(6, 0.3), 20, y + 3.55, 3.5);
+      const facadeWin = (x: number, z: number, ry: number, seedv: number) => {
+        const g = new THREE.Group();
+        g.position.set(x, y + 2.25, z); g.rotation.y = ry;
+        const isGreen = seedv % 17 === 5;
+        const broken = seedv % 3 !== 1;
+        const glass = new THREE.Mesh(new THREE.PlaneGeometry(2.3, 2.1),
+          isGreen ? greenGlass
+            : broken ? new THREE.MeshBasicMaterial({ color: 0x04060a, side: THREE.DoubleSide }) : glassMat);
+        g.add(glass);
+        for (const bx of [-0.58, 0, 0.58]) {
+          const bar = new THREE.Mesh(new THREE.BoxGeometry(0.06, 2.1, 0.05), darkMat);
+          bar.position.set(bx, 0, 0.04); g.add(bar);
+        }
+        const barH = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.06, 0.05), darkMat);
+        barH.position.z = 0.04; g.add(barH);
+        b.group.add(g);
+        // 窗户封死（Ma：窗户不可以跳出去）：整窗碰撞，跳+前推也出不去。
+        // 护栏翻越只对 rail 标签生效，window 标签不释放。
+        if (ry === 0) b.invisibleCollider(x - 1.2, x + 1.2, z - 0.18, z + 0.18, y + 0.85, y + 3.6, 'window');
+        else b.invisibleCollider(x - 0.18, x + 0.18, z - 1.2, z + 1.2, y + 0.85, y + 3.6, 'window');
+      };
+      for (let i = 0; i < 8; i++) {
+        const wx = -17.5 + i * 5;
+        facadeWin(wx, -8, 0, i * 3 + f * 7);
+        if (i < 7) {
+          b.box(2.7, 2.55, 0.34, brickRepeat(0.8, 0.8), wx + 2.5, y + 2.28, -8, { collide: true, tag: 'wall' });
+          // 走廊内侧水泥抹灰衬面（破损露砖只在中庭面，室内全水泥）
+          b.box(2.7, 2.55, 0.05, repeatMat(m.plaster, 0.9, 0.85), wx + 2.5, y + 2.28, -8.2);
+        }
+      }
+      b.box(40, 0.45, 0.05, repeatMat(m.plaster, 12, 0.2), 0, y + 3.55, -8.2); // 横梁内侧衬面
+      b.box(1.4, 2.55, 0.34, brickRepeat(0.5, 0.8), -19.3, y + 2.28, -8, { collide: true, tag: 'wall' });
+      b.box(1.4, 2.55, 0.05, repeatMat(m.plaster, 0.5, 0.85), -19.3, y + 2.28, -8.2);
+      b.box(1.4, 2.55, 0.34, brickRepeat(0.5, 0.8), 19.3, y + 2.28, -8, { collide: true, tag: 'wall' });
+      b.box(1.4, 2.55, 0.05, repeatMat(m.plaster, 0.5, 0.85), 19.3, y + 2.28, -8.2);
+      for (const sx of [-1, 1]) {
+        for (let i = 0; i < 4; i++) {
+          const wz = -4.5 + i * 5.5;
+          facadeWin(sx * 20, wz, sx < 0 ? Math.PI / 2 : -Math.PI / 2, i * 5 + f * 11 + (sx > 0 ? 2 : 0));
+          if (i < 3) {
+            b.box(0.34, 2.55, 3.2, brickRepeat(0.9, 0.8), sx * 20, y + 2.28, wz + 2.75, { collide: true, tag: 'wall' });
+            b.box(0.05, 2.55, 3.2, repeatMat(m.plaster, 1.0, 0.85), sx * 20.2, y + 2.28, wz + 2.75);
+          }
+        }
+        // 翼立面两端收口墙垛（北转角/南端头，避免窗格阵列外露大豁口）
+        b.box(0.34, 2.55, 2.4, brickRepeat(0.7, 0.8), sx * 20, y + 2.28, -6.8, { collide: true, tag: 'wall' });
+        b.box(0.34, 2.55, 1.9, brickRepeat(0.55, 0.8), sx * 20, y + 2.28, 14.05, { collide: true, tag: 'wall' });
+      }
+    } else {
+      // 1F 走廊朝中庭柱廊（开敞）
+      for (let x = -18; x <= 18; x += 6) {
+        b.box(0.4, F, 0.4, m.stone, x, y + F / 2, -8, { collide: true });
+      }
+      for (let z = -2; z <= 13; z += 5) {
+        b.box(0.4, F, 0.4, m.stone, -20, y + F / 2, z, { collide: true });
+        b.box(0.4, F, 0.4, m.stone, 20, y + F / 2, z, { collide: true });
+      }
+    }
+    // 外窗（北墙+翼外墙，部分破裂）
+    for (let i = 0; i < 10; i++) {
+      const x = -27 + i * 6;
+      windowUnit(x, y + 2.2, -18.78, 0, (i + f) % 4 === 2);
+    }
+    for (let i = 0; i < 4; i++) {
+      const z = -5 + i * 5.5;
+      windowUnit(-29.78, y + 2.2, z, Math.PI / 2, (i + f) % 3 === 1);
+      windowUnit(29.78, y + 2.2, z, -Math.PI / 2, (i + f) % 4 === 0);
+    }
+    // 走廊残灯
+    for (const x of [-24, -12, 0, 12, 24]) b.tubeCeiling(x, y + 3.55, -9.75, 0);
+    for (const z of [-4, 4, 12]) {
+      b.tubeCeiling(-21.5, y + 3.55, z, Math.PI / 2);
+      b.tubeCeiling(21.5, y + 3.55, z, Math.PI / 2);
+    }
+    // 公告栏/奖状墙（北走廊墙面，褪色）
+    for (const x of [-6.5, 6.5]) { // 门洞在 ±12.5/±20.5，公告板放门间墙面不挡门（Ma 12-24）
+      const board = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.5, 0.08),
+        new THREE.MeshStandardMaterial({ color: 0x3e454b, roughness: 1 }));
+      board.position.set(x, y + 1.9, -11.28);
+      b.group.add(board);
+      for (let i = 0; i < 4; i++) {
+        const cert = new THREE.Mesh(new THREE.PlaneGeometry(0.55, 0.4),
+          new THREE.MeshStandardMaterial({ color: i % 2 ? 0x8b9296 : 0x767e83, roughness: 1 }));
+        cert.position.set(x - 1.1 + i * 0.72, y + 1.9 + (i % 2) * 0.3 - 0.15, -11.22);
+        cert.rotation.z = (i - 1.5) * 0.06;
+        b.group.add(cert);
+      }
+    }
+  }
+  // ---------- 1F 拱形门廊 + 台阶 + 两侧锈铁消防梯 + 藤蔓（参考图） ----------
+  {
+    const archMat = new THREE.MeshStandardMaterial({ color: 0x767e84, roughness: 0.95 });
+    const arch = (x: number, z: number, ry: number) => {
+      const g = new THREE.Group();
+      g.position.set(x, 0, z); g.rotation.y = ry;
+      const torus = new THREE.Mesh(new THREE.TorusGeometry(1.45, 0.17, 8, 18, Math.PI), archMat);
+      torus.position.y = 2.45;
+      g.add(torus);
+      for (const sx of [-1, 1]) {
+        const pier = new THREE.Mesh(new THREE.BoxGeometry(0.42, 2.45, 0.42), brickRepeat(0.4, 0.7));
+        pier.position.set(sx * 1.45, 1.22, 0);
+        pier.castShadow = true;
+        g.add(pier);
+      }
+      b.group.add(g);
+    };
+    for (const x of [-15, -9, -3, 3, 9, 15]) arch(x, -8, 0);
+    for (const z of [-2, 3, 8, 13]) { arch(-20, z, Math.PI / 2); arch(20, z, Math.PI / 2); }
+    // 中央入口台阶
+    for (let i = 0; i < 3; i++) {
+      b.box(7 - i * 0.8, 0.16, 0.55, m.stone, 0, 0.08 + i * 0.16, -6.9 + i * 0.5, { collide: false });
+    }
+    // 消防梯：翼楼中庭立面锈铁平台+斜梯（装饰，2-5F）
+    for (const sx of [-1, 1]) {
+      for (let f = 1; f < FLOORS; f++) {
+        const y = f * F;
+        const px = sx * 19.15;
+        const plat = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.08, 7), rustMat);
+        plat.position.set(px, y + 0.1, 6);
+        b.group.add(plat);
+        for (let i = 0; i < 8; i++) {
+          const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 1.0, 5), rustMat);
+          bar.position.set(px - sx * 0.72, y + 0.6, 2.8 + i * 0.92);
+          b.group.add(bar);
+        }
+        const railTop = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, 7), rustMat);
+        railTop.position.set(px - sx * 0.72, y + 1.1, 6);
+        b.group.add(railTop);
+        if (f < FLOORS - 1) {
+          const stair = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.07, 5.6), rustMat);
+          stair.position.set(px, y + F / 2 + 0.1, 6);
+          stair.rotation.x = Math.atan2(F, 4.6) * (f % 2 ? 1 : -1);
+          b.group.add(stair);
+        }
+      }
+    }
+    // 藤蔓（立面转角垂落）
+    const vineMat = new THREE.MeshStandardMaterial({ color: 0x232d1e, roughness: 1 });
+    for (const [vx, vz] of [[-19.6, -7.7], [19.6, -7.7], [-19.7, 12], [19.7, 12], [-6, -7.75], [11, -7.75]] as const) {
+      for (let i = 0; i < 5; i++) {
+        const len = 3 + ((i * 7) % 9);
+        const vine = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.05, len, 5), vineMat);
+        vine.position.set(vx + (i - 2) * 0.22, 14 - len / 2, vz);
+        b.group.add(vine);
+        // 叶簇：小而扁的暗色团块（旧版 0.42 球拉长成实心绿蛋，Ma 截图）
+        for (let k = 0; k < 3; k++) {
+          const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.15 + ((i + k) % 3) * 0.045, 6, 5), vineMat);
+          leaf.position.set(vx + (i - 2) * 0.3 + (k - 1) * 0.17, 13.4 - i * 1.7 + (k % 2) * 0.22, vz + (k - 1) * 0.08);
+          leaf.scale.set(1.25, 0.62, 0.8);
+          b.group.add(leaf);
+        }
+      }
+    }
+  }
+  // 屋顶 + 护栏
+  slab(-30, 30, -19, -8, FLOORS * F);
+  slab(-30, -20, -8, 15, FLOORS * F);
+  slab(20, 30, -8, 15, FLOORS * F);
+  {
+    const ry = FLOORS * F;
+    const parapet = (x0: number, z0: number, x1: number, z1: number) => {
+      const len = Math.hypot(x1 - x0, z1 - z0);
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.25, 1.2, len), m.stone);
+      mesh.position.set((x0 + x1) / 2, ry + 0.6, (z0 + z1) / 2);
+      mesh.rotation.y = Math.atan2(x1 - x0, z1 - z0);
+      b.group.add(mesh);
+    };
+    parapet(-30, -19, 30, -19); parapet(-30, -19, -30, 15); parapet(30, -19, 30, 15);
+    parapet(-20, -8, 20, -8); parapet(-20, -8, -20, 15); parapet(20, -8, 20, 15);
+    parapet(-30, 15, -20, 15); parapet(20, 15, 30, 15);
+  }
+
+  // ---------- 楼梯（双跑折返，实体台阶+栏杆） ----------
+  // 踏步/平台/斜底板全水泥（与室内主体同一套 concrete PBR，冷灰放大重复防木纹感），扶手生锈铁
+  const stairConc = repeatMat(m.plaster, 1.3, 0.65);
+  stairConc.color.setHex(0xb8c0c0);
+  stairConc.roughness = 0.93;
+  const stairConcTop = repeatMat(m.floor, 1.1, 0.55);
+  stairConcTop.color.setHex(0xaeb6b6);
+  stairConcTop.roughness = 0.92;
+  const stairIron = m.iron;
+  for (const s of STAIRS) {
+    const w = s.x1 - s.x0;
+    const mid = s.x0 + w / 2;
+    for (let f = 0; f < FLOORS - 1; f++) {
+      const y = f * F;
+      // 台阶材质按实际尺寸重复，避免整张纹理拉伸成糊墙（Ma 录屏问题）
+      const stepMats = (_h: number) => [
+        stairConc, stairConc, stairConcTop, stairConc, stairConc, stairConc,
+      ];
+      for (let i = 0; i < ST.steps; i++) {
+        const u = s.land + ((i + 0.5) / ST.steps) * s.run;
+        const z = s.entryZ - u;
+        const hA = ((i + 1) / ST.steps) * 2;
+        b.box(w / 2 - 0.7, 0.22, s.run / ST.steps + 0.04, stepMats(0.22),
+          s.x0 + w / 4, y + hA - 0.11, z, { tag: 'stairbody' }); // 薄踏步板，不再实心巨块挡镜头
+        const hB = 2 + ((i + 1) / ST.steps) * 2;
+        const zB = s.entryZ - (s.land + s.run - ((i + 0.5) / ST.steps) * s.run);
+        b.box(w / 2 - 0.7, 0.22, s.run / ST.steps + 0.04, stepMats(0.22),
+          s.x1 - w / 4, y + hB - 0.11, zB, { tag: 'stairbody' });
+        // 踏步防滑条（每级前缘深色细条，台阶轮廓清晰）
+        b.box(w / 2 - 0.74, 0.025, 0.07, stairIron,
+          s.x0 + w / 4, y + hA + 0.012, z + s.run / ST.steps / 2 - 0.05, { tag: 'stairbody' });
+        b.box(w / 2 - 0.74, 0.025, 0.07, stairIron,
+          s.x1 - w / 4, y + hB + 0.012, zB - s.run / ST.steps / 2 + 0.05, { tag: 'stairbody' });
+      }
+      // 斜底板（踏步下方薄板，净高充足不挡镜头）
+      for (const [sx, sy, rot] of [[s.x0 + w / 4, y + 1 - 0.28, Math.atan2(2, s.run)], [s.x1 - w / 4, y + 3 - 0.28, -Math.atan2(2, s.run)]] as const) {
+        const sof = new THREE.Mesh(new THREE.BoxGeometry(w / 2 - 0.7, 0.12, Math.hypot(s.run, 2)), stairConc);
+        sof.position.set(sx, sy, s.entryZ - s.land - s.run / 2);
+        sof.rotation.x = rot;
+        b.group.add(sof);
+      }
+      // 折返平台（+下方支撑梁，不悬空）
+      const pz = s.entryZ - s.land - s.run - s.land / 2;
+      b.box(w - 0.6, 0.3, s.land + 0.1, [stairConc, stairConc, stairConcTop, stairConc, stairConc, stairConc], mid, y + 1.85, pz, { tag: 'stairbody' });
+      b.box(w - 0.6, 0.42, 0.24, stairConc, mid, y + 1.5, pz + s.land / 2 - 0.1, { tag: 'stairbody' });
+      // 井道扶手：两跑各一根细斜杆贴合踏步坡度 + 竖杆
+      // （旧版是一块 0.95m 高的实心斜板横在井道中央，镜头直接钻进去——Ma 录屏）
+      const slope = Math.atan2(2, s.run);
+      const railLen = Math.hypot(s.run, 2) + 0.3;
+      const zMid = s.entryZ - s.land - s.run / 2;
+      for (const [rx, ry2, rot] of [
+        [mid - 0.38, y + 1 + 0.92, slope], // A跑：向北升
+        [mid + 0.38, y + 3 + 0.92, -slope], // B跑：向南升
+      ] as const) {
+        const bar = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.07, railLen), stairIron);
+        bar.position.set(rx, ry2, zMid);
+        bar.rotation.x = rot;
+        bar.castShadow = true;
+        b.group.add(bar);
+        for (let i = 0; i <= 4; i++) {
+          const t = i / 4;
+          const pz2 = s.entryZ - s.land - t * s.run;
+          const stepY = rot > 0 ? y + t * 2 : y + 2 + (1 - t) * 2;
+          const post = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.92, 0.05), stairIron);
+          post.position.set(rx, stepY + 0.46, pz2);
+          b.group.add(post);
+        }
+      }
+      // 折返平台井道侧横杆
+      const landBar = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.07, 0.07), stairIron);
+      landBar.position.set(mid, y + 2 + 0.92, pz + s.land / 2 - 0.06);
+      b.group.add(landBar);
+    }
+    // 梯井侧墙碰撞（防穿墙坠落到房间；翼梯入口侧 x=∓23 有门不封）
+    if (s.x0 < -10) b.invisibleCollider(s.x0, s.x0 + 0.25, s.z0, s.z1, 0, FLOORS * F, 'stairwall');
+    if (s.x1 > 10) b.invisibleCollider(s.x1 - 0.25, s.x1, s.z0, s.z1, 0, FLOORS * F, 'stairwall');
+    if (s.x0 >= -10 && s.x1 <= 10) {
+      b.invisibleCollider(s.x0, s.x0 + 0.25, s.z0, s.z1, 0, FLOORS * F, 'stairwall');
+      b.invisibleCollider(s.x1 - 0.25, s.x1, s.z0, s.z1, 0, FLOORS * F, 'stairwall');
+    }
+  }
+
+  // ---------- 陈设 ----------
+  const wardrobes: Wardrobe[] = [];
+  const keySpots: KeySpot[] = [];
+  const notes: NoteItem[] = [];
+  let wid = 0;
+  const desk = (x: number, y: number, z: number, ry: number, toppled = false) => {
+    const g = new THREE.Group();
+    g.position.set(x, y, z); g.rotation.y = ry;
+    if (toppled) { g.rotation.z = Math.PI / 2.15; g.position.y = y + 0.34; }
+    const top = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.05, 0.48), m.darkWood);
+    top.position.y = 0.74; top.castShadow = true; g.add(top);
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.62, 0.4), m.darkWood);
+    body.position.y = 0.4; g.add(body);
+    b.group.add(g);
+    if (!toppled) {
+      const hw = Math.abs(Math.cos(ry)) * 0.34 + Math.abs(Math.sin(ry)) * 0.24;
+      const hd = Math.abs(Math.sin(ry)) * 0.34 + Math.abs(Math.cos(ry)) * 0.24;
+      b.colliders.push({
+        minX: x - hw, maxX: x + hw, minZ: z - hd, maxZ: z + hd,
+        minY: y, maxY: y + 0.77, blocksSight: false,
+      });
+      b.registerStandable(x, z, 0.34, 0.24, ry, y + 0.77);
+    }
+  };
+  const chair = (x: number, y: number, z: number, ry: number, toppled = false) => {
+    const g = new THREE.Group();
+    g.position.set(x, y, z); g.rotation.y = ry;
+    if (toppled) { g.rotation.x = -Math.PI / 2.2; g.position.y = y + 0.24; }
+    const seat = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.05, 0.42), m.darkWood);
+    seat.position.y = 0.45; g.add(seat);
+    const back = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.5, 0.05), m.darkWood);
+    back.position.set(0, 0.72, -0.2); g.add(back);
+    const legs = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.44, 0.38), darkMat);
+    legs.position.y = 0.22; legs.scale.set(0.9, 1, 0.9); g.add(legs);
+    b.group.add(g);
+  };
+  const blackboard = (x: number, y: number, z: number, ry: number, w = 4.2) => {
+    const g = new THREE.Group();
+    g.position.set(x, y, z); g.rotation.y = ry;
+    const board = new THREE.Mesh(new THREE.BoxGeometry(w, 1.35, 0.07),
+      new THREE.MeshStandardMaterial({ color: 0x1a2a20, roughness: 0.97, metalness: 0 }));
+    board.position.y = 1.75; g.add(board);
+    // 粉笔残字（横线+公式痕）
+    const chalk = new THREE.MeshBasicMaterial({ color: 0xb9c2b4, transparent: true, opacity: 0.5 });
+    for (let i = 0; i < 7; i++) {
+      const line = new THREE.Mesh(new THREE.PlaneGeometry(0.7 + ((i * 37) % 10) / 6, 0.035), chalk);
+      line.position.set(-w / 2 + 0.8 + ((i * 53) % 20) / 8, 2.2 - i * 0.16, 0.045);
+      g.add(line);
+    }
+    b.group.add(g);
+  };
+  const ceilingFan = (x: number, y: number, z: number, tilt: number) => {
+    const g = new THREE.Group();
+    g.position.set(x, y, z); g.rotation.z = tilt;
+    const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.55, 6), darkMat);
+    rod.position.y = -0.27; g.add(rod);
+    for (let i = 0; i < 3; i++) {
+      const blade = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.02, 0.24), darkMat);
+      blade.position.set(Math.cos(i * 2.09) * 0.68, -0.56, Math.sin(i * 2.09) * 0.68);
+      blade.rotation.y = -i * 2.09;
+      g.add(blade);
+    }
+    b.group.add(g);
+  };
+  const shelf = (x: number, y: number, z: number, ry: number, jars = false) => {
+    const g = new THREE.Group();
+    g.position.set(x, y, z); g.rotation.y = ry;
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(1.9, 2.1, 0.42), m.darkWood);
+    frame.position.y = 1.05; frame.castShadow = true; g.add(frame);
+    for (let r = 0; r < 4; r++) {
+      for (let i = 0; i < 6; i++) {
+        const item = jars
+          ? new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.24, 8),
+            new THREE.MeshStandardMaterial({ color: [0x6a7a5a, 0x7a6a4a, 0x5a6a7a][(r + i) % 3], roughness: 0.4 }))
+          : new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.34, 0.26),
+            new THREE.MeshStandardMaterial({ color: [0x5a3a3a, 0x3a4a5a, 0x4a5a3a, 0x6a5a3a][(r + i) % 4], roughness: 1 }));
+        item.position.set(-0.78 + i * 0.31, 0.42 + r * 0.5, 0.24);
+        g.add(item);
+      }
+    }
+    b.group.add(g);
+    const hw = Math.abs(Math.cos(ry)) * 0.95 + Math.abs(Math.sin(ry)) * 0.21;
+    const hd = Math.abs(Math.sin(ry)) * 0.95 + Math.abs(Math.cos(ry)) * 0.21;
+    b.colliders.push({
+      minX: x - hw, maxX: x + hw, minZ: z - hd, maxZ: z + hd,
+      minY: y, maxY: y + 2.1, blocksSight: true,
+    });
+  };
+  /** 躲藏点：讲台下/拉帘（双扇帘门，沿用柜子躲藏机制） */
+  const hideCurtain = (x: number, y: number, z: number, facing: THREE.Vector3, label: string) => {
+    const ry = Math.atan2(facing.x, facing.z);
+    const g = new THREE.Group();
+    g.position.set(x, y, z); g.rotation.y = ry;
+    const shell = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.15, 0.75), m.darkWood);
+    shell.position.set(0, 0.57, -0.1); shell.castShadow = true; g.add(shell);
+    const topSlab = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.07, 0.9), m.darkWood);
+    topSlab.position.set(0, 1.18, -0.05); g.add(topSlab);
+    const mkDoor = (side: 1 | -1) => {
+      const pivot = new THREE.Group();
+      pivot.position.set(side * 0.68, 0, 0.3);
+      const leaf = new THREE.Mesh(new THREE.BoxGeometry(0.66, 1.05, 0.05),
+        new THREE.MeshStandardMaterial({ color: 0x5a6a62, roughness: 1 }));
+      leaf.position.set(-side * 0.33, 0.55, 0);
+      pivot.add(leaf);
+      g.add(pivot);
+      return pivot;
+    };
+    const doorL = mkDoor(-1), doorR = mkDoor(1);
+    b.group.add(g);
+    const front = new THREE.Vector3(x + facing.x * 1.05, y, z + facing.z * 1.05);
+    const hw = Math.abs(Math.cos(ry)) * 0.78 + Math.abs(Math.sin(ry)) * 0.45;
+    const hd = Math.abs(Math.sin(ry)) * 0.78 + Math.abs(Math.cos(ry)) * 0.45;
+    const collider = {
+      minX: x - hw, maxX: x + hw, minZ: z - hd, maxZ: z + hd,
+      minY: y, maxY: y + 1.22, blocksSight: false,
+    };
+    b.colliders.push(collider);
+    b.registerStandable(x, z, 0.78, 0.45, ry, y + 1.22);
+    void label; void collider;
+    const wd: Wardrobe = {
+      id: wid++, pos: new THREE.Vector3(x, y, z), front, facing: facing.clone(),
+      floor: Math.round(y / F), doorL, doorR,
+      keySpot: new THREE.Vector3(x, y + 0.6, z),
+    };
+    wardrobes.push(wd);
+    return wd;
+  };
+
+  const furnish = (r: RoomDef) => {
+    const y = r.floor * F;
+    const cx = (r.x0 + r.x1) / 2, cz = (r.z0 + r.z1) / 2;
+    const w = r.x1 - r.x0, d = r.z1 - r.z0;
+    const north = r.z1 === -11.5;
+    const seed = (r.floor * 31 + r.code.charCodeAt(2)) % 7;
+    b.stainDecal(cx, y + 0.02, cz, Math.min(w, d) * 0.7);
+    b.cobweb(r.x0 + 0.7, y + 3.3, r.z0 + 0.7, 0.9);
+    ceilingFan(cx, y + 3.6, cz, seed === 3 ? 0.14 : 0.02);
+    const desksGrid = (cols: number, rows: number, ry: number, toppleEvery = 0) => {
+      for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) {
+        const px = r.x0 + (w * (i + 0.5)) / cols;
+        const pz = r.z0 + (d * (j + 0.5)) / rows;
+        if (Math.hypot(px - r.door.x, pz - r.door.z) < 1.9) continue;
+        const top = toppleEvery > 0 && (i * rows + j + seed) % toppleEvery === 4;
+        desk(px, y, pz, ry, top);
+        if (!top) chair(px, y, pz + (ry === 0 ? 0.55 : 0), ry, (i + j + seed) % 9 === 5);
+      }
+    };
+    switch (r.type) {
+      case 'classroom': case 'oldclass': {
+        blackboard(cx, y, r.z0 + 0.25, 0, Math.min(5, w - 3));
+        desksGrid(north ? 5 : 3, 4, 0, r.type === 'oldclass' ? 3 : 7);
+        hideCurtain(cx, y, r.z0 + 1.5, new THREE.Vector3(0, 0, 1), '讲台');
+        break;
+      }
+      case 'office': case 'principal': case 'counsel': {
+        desksGrid(3, 2, 0);
+        shelf(r.x0 + 1.2, y, r.z0 + 0.45, 0);
+        if (r.type === 'principal') {
+          b.box(2.4, 0.75, 1.1, m.darkWood, cx, y + 0.37, cz - 1.5, { collide: true, shadow: true });
+          b.registerStandable(cx, cz - 1.5, 1.2, 0.55, 0, y + 0.75);
+          chair(cx, y, cz - 2.3, 0);
+        }
+        break;
+      }
+      case 'archive': case 'library': case 'history': case 'storage': case 'gym': case 'specimen': {
+        const jars = r.type === 'specimen';
+        for (let i = 0; i < 3; i++) {
+          shelf(r.x0 + 1.6 + i * (w - 3.2) / 2, y, r.z0 + 0.5, 0, jars);
+          shelf(r.x0 + 1.6 + i * (w - 3.2) / 2, y, r.z1 - 0.5, Math.PI, jars);
+        }
+        b.crate(cx - 1, y, cz, 0.85, 0.4); b.crate(cx + 0.2, y, cz + 0.6, 0.85, 1.1);
+        if (r.type === 'gym') for (let i = 0; i < 4; i++) {
+          const ball = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 8),
+            new THREE.MeshStandardMaterial({ color: 0x7a4a2e, roughness: 0.9 }));
+          ball.position.set(cx - 1.5 + i * 0.9, y + 0.24, cz - 1.4);
+          b.group.add(ball);
+        }
+        break;
+      }
+      case 'lab': {
+        for (let i = 0; i < 3; i++) for (let j = 0; j < 2; j++) {
+          const px = Math.max(r.x0 + 1.38, Math.min(r.x1 - 1.38, r.x0 + (w * (i + 0.5)) / 3));
+          const pz = r.z0 + (d * (j + 0.5)) / 2;
+          if (Math.hypot(px - r.door.x, pz - r.door.z) < 2) continue;
+          b.box(2.2, 0.9, 1.0, darkMat, px, y + 0.45, pz, { collide: true, shadow: true });
+          b.registerStandable(px, pz, 1.1, 0.5, 0, y + 0.9);
+          for (let k = 0; k < 3; k++) {
+            const bottle = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 0.22, 8),
+              new THREE.MeshStandardMaterial({ color: [0x4a6a5a, 0x6a5a3a, 0x3a5a6a][k], roughness: 0.3 }));
+            bottle.position.set(px - 0.7 + k * 0.6, y + 1.01, pz);
+            b.group.add(bottle);
+          }
+        }
+        blackboard(cx, y, r.z0 + 0.25, 0, Math.min(5, w - 3));
+        break;
+      }
+      case 'computer': {
+        desksGrid(4, 3, 0);
+        for (let i = 0; i < 4; i++) for (let j = 0; j < 3; j++) {
+          const px = r.x0 + (w * (i + 0.5)) / 4, pz = r.z0 + (d * (j + 0.5)) / 3;
+          if (Math.hypot(px - r.door.x, pz - r.door.z) < 1.9) continue;
+          const mon = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.36, 0.05), darkMat);
+          mon.position.set(px, y + 1.02, pz - 0.12);
+          b.group.add(mon);
+        }
+        break;
+      }
+      case 'art': {
+        for (let i = 0; i < 6; i++) {
+          const px = r.x0 + 1.6 + (i % 3) * (w - 3.2) / 2;
+          const pz = r.z0 + 2 + Math.floor(i / 3) * (d - 4);
+          const easel = new THREE.Mesh(new THREE.BoxGeometry(0.85, 1.25, 0.06),
+            new THREE.MeshStandardMaterial({ color: 0x9a8f7a, roughness: 1 }));
+          easel.position.set(px, y + 1.05, pz); easel.rotation.x = -0.16; easel.rotation.y = (i % 3 - 1) * 0.3;
+          b.group.add(easel);
+          b.box(0.09, 1.5, 0.09, m.darkWood, px - 0.35, y + 0.75, pz + 0.12);
+          b.box(0.09, 1.5, 0.09, m.darkWood, px + 0.35, y + 0.75, pz + 0.12);
+        }
+        break;
+      }
+      case 'music': {
+        // 钢琴
+        const px = cx, pz = r.z0 + 2.2;
+        b.box(1.55, 1.28, 0.62, new THREE.MeshStandardMaterial({ color: 0x17181c, roughness: 0.35 }),
+          px, y + 0.64, pz, { collide: true, shadow: true });
+        const keys = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.05, 0.34),
+          new THREE.MeshStandardMaterial({ color: 0xd8d2c2, roughness: 0.6 }));
+        keys.position.set(px, y + 0.72, pz + 0.48);
+        b.group.add(keys);
+        desksGrid(3, 2, 0);
+        break;
+      }
+      case 'broadcast': case 'monitor': case 'electric': {
+        for (let i = 0; i < 3; i++) {
+          const px = r.x0 + 1.8 + i * (w - 3.6) / 2;
+          b.box(1.7, 1.9, 0.6, darkMat, px, y + 0.95, r.z0 + 0.55, { collide: true });
+          const screen = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 0.9),
+            new THREE.MeshStandardMaterial({
+              color: 0x10161c, emissive: r.type === 'broadcast' ? 0x2a3444 : 0x1c2c22,
+              emissiveIntensity: 0.7, roughness: 0.4,
+            }));
+          screen.position.set(px, y + 1.35, r.z0 + 0.87);
+          b.group.add(screen);
+        }
+        desksGrid(2, 1, 0);
+        break;
+      }
+      case 'canteen': {
+        for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) {
+          const px = r.x0 + (w * (i + 0.5)) / 3, pz = r.z0 + (d * (j + 0.5)) / 3;
+          if (Math.hypot(px - r.door.x, pz - r.door.z) < 2) continue;
+          b.box(1.7, 0.08, 0.95, m.darkWood, px, y + 0.74, pz, { shadow: true });
+          b.box(1.5, 0.7, 0.75, darkMat, px, y + 0.35, pz, { collide: true });
+          b.registerStandable(px, pz, 0.85, 0.47, 0, y + 0.78);
+          chair(px - 0.5, y, pz + 0.75, Math.PI, (i + j) % 5 === 3);
+          chair(px + 0.5, y, pz - 0.75, 0);
+        }
+        break;
+      }
+      case 'medical': {
+        for (let i = 0; i < 2; i++) {
+          const px = r.x0 + 1.8 + i * 3.2;
+          b.box(2.1, 0.55, 0.95, m.clothWhite, px, y + 0.42, r.z0 + 1.6, { collide: true, shadow: true });
+          b.registerStandable(px, r.z0 + 1.6, 1.05, 0.47, 0, y + 0.7);
+          b.box(0.5, 0.16, 0.7, m.clothWhite, px - 0.72, y + 0.78, r.z0 + 1.6);
+        }
+        hideCurtain(r.x1 - 1.6, y, r.z1 - 1.6, new THREE.Vector3(0, 0, -1), '医务拉帘');
+        shelf(r.x0 + 1.2, y, r.z1 - 0.45, Math.PI, true);
+        break;
+      }
+      case 'meeting': {
+        b.box(5.2, 0.78, 1.7, m.darkWood, cx, y + 0.39, cz, { collide: true, shadow: true });
+        b.registerStandable(cx, cz, 2.6, 0.85, 0, y + 0.78);
+        for (let i = 0; i < 5; i++) {
+          chair(cx - 2 + i, y, cz + 1.25, Math.PI);
+          chair(cx - 2 + i, y, cz - 1.25, 0);
+        }
+        break;
+      }
+      case 'roofdoor': {
+        b.crate(cx - 1.5, y, cz, 0.85, 0.3); b.crate(cx + 1, y, cz + 1, 0.85, 0.9);
+        const hatch = new THREE.Mesh(new THREE.BoxGeometry(1.6, 2.3, 0.12), darkMat);
+        hatch.position.set(cx, y + 1.15, r.z0 + 0.3);
+        b.group.add(hatch);
+        break;
+      }
+      default: desksGrid(3, 3, 0);
+    }
+    // 钥匙房：3 张候选小桌（房内位置每局随机抽一处）
+    if (KEY_ROOMS.includes(r.code)) {
+      const spots: [number, number][] = [
+        [r.x0 + 1.3, r.z0 + 1.3], [r.x1 - 1.3, r.z0 + 1.3], [cx, r.z1 - 1.5],
+      ];
+      for (const [px, pz] of spots) {
+        if (Math.hypot(px - r.door.x, pz - r.door.z) < 1.8) continue;
+        desk(px, y, pz, 0.3);
+        keySpots.push({
+          floor: r.floor, room: `${r.code} ${r.name}`, roomKey: r.code,
+          x: px, y: y + 0.77, z: pz, ry: 0.3 + seed * 0.4,
+        });
+      }
+    }
+  };
+  for (const r of ROOMS) furnish(r);
+
+  // ---------- 发光门牌 101-508 ----------
+  const signTexture = (code: string, name: string) => {
+    const cv = document.createElement('canvas');
+    cv.width = 256; cv.height = 96;
+    const ctx = cv.getContext('2d')!;
+    ctx.fillStyle = '#10151c'; ctx.fillRect(0, 0, 256, 96);
+    ctx.strokeStyle = 'rgba(150,180,230,0.85)'; ctx.lineWidth = 4;
+    ctx.strokeRect(4, 4, 248, 88);
+    ctx.fillStyle = '#cfe0ff';
+    ctx.font = 'bold 44px sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText(code, 128, 48);
+    ctx.font = '26px sans-serif'; ctx.fillStyle = '#9fb6d8';
+    ctx.fillText(name, 128, 82);
+    const tex = new THREE.CanvasTexture(cv);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    return tex;
+  };
+  for (const r of ROOMS) {
+    const y = r.floor * F;
+    const plate = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 0.36),
+      new THREE.MeshStandardMaterial({
+        map: signTexture(r.code, r.name), emissive: 0x8fb0e8,
+        emissiveMap: signTexture(r.code, r.name), emissiveIntensity: 0.55, roughness: 0.6,
+      }));
+    plate.position.set(
+      r.door.x + r.door.nx * 0.24, y + 2.72, r.door.z + r.door.nz * 0.24);
+    plate.rotation.y = Math.atan2(r.door.nx, r.door.nz);
+    b.group.add(plate);
+  }
+
+  // ---------- 躲藏：走廊储物柜 + 厕所隔间 ----------
+  for (let f = 0; f < FLOORS; f++) {
+    const y = f * F;
+    for (const x of [-14, -3.5, 3.5, 14]) { // 避开教室门洞
+      wardrobes.push(b.locker(x, y, -10.92, new THREE.Vector3(0, 0, 1), wid++));
+    }
+    wardrobes.push(b.locker(-20.72, y, 7, new THREE.Vector3(-1, 0, 0), wid++));
+    wardrobes.push(b.locker(20.72, y, 7, new THREE.Vector3(1, 0, 0), wid++));
+    // 厕所隔间（北走廊两端，隔间贴北墙不堵厕所门）
+    for (const sx of [-1, 1]) {
+      for (let i = 0; i < 2; i++) {
+        const px = sx * (28.92 - i * 1.6);
+        const toilet = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.16, 0.42, 10),
+          new THREE.MeshStandardMaterial({ color: 0x9aa0a2, roughness: 0.5 }));
+        toilet.position.set(px, y + 0.21, -11.05);
+        b.group.add(toilet);
+        wardrobes.push(b.locker(px, y, -10.42, new THREE.Vector3(0, 0, 1), wid++));
+      }
+      const sink = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.85, 0.55),
+        new THREE.MeshStandardMaterial({ color: 0x8b9296, roughness: 0.6 }));
+      sink.position.set(sx * 28.6, y + 0.42, -8.45);
+      b.group.add(sink);
+    }
+  }
+
+  // ---------- 钥匙本体（位置由引擎按种子放）+ 纸条 ----------
+  const keys: KeyItem[] = [];
+  for (let i = 0; i < 10; i++) {
+    keys.push(b.key(i, 0, 0.8, 6, Math.floor(i / 2), 0.5, ''));
+  }
+  const noteTexts = [
+    '值日表：最后一排的窗户别关，她喜欢从那里看进来。',
+    '广播站的磁带不要倒带，倒到头会听见铃声。',
+    '校长说封楼那天，谁都不许回头数台阶。',
+    '储物柜里躲着的时候，不要回应敲门声。',
+    '实验楼的标本少了一瓶，标签上写着我的名字。',
+    '升旗台下埋着十把钥匙的影子，只有夜里能摸到。',
+    '厕所隔间的门锁是坏的，但她推不开——她只敲。',
+    '五楼天台通道锁死了，风却一直从门缝里吹出来。',
+  ];
+  const noteRooms = ['102', '208', '501', '206', '406', '105', '303', '507'];
+  noteRooms.forEach((code, i) => {
+    const r = ROOMS.find((rr) => rr.code === code)!;
+    notes.push(b.note(i, (r.x0 + r.x1) / 2 + 0.8, r.floor * F + 0.8,
+      (r.z0 + r.z1) / 2, r.floor, 0.4, `${code} ${r.name}`, noteTexts[i]));
+  });
+
+  // ---------- 房间门（40 间全有门 + 楼梯/厕所门） ----------
+  const roomDoors: RoomDoor[] = [];
+  {
+    let did = 0;
+    const addDoor = (f: number, x: number, z: number, nx: number, nz: number, width = 1.5) => {
+      const seedv = Math.abs(Math.sin(did * 12.9898) * 43758.5453) % 1;
+      const door = b.roomDoor(did++, f, x, f * F, z, nx, nz, width,
+        did % 2 ? 1 : -1, seedv < 0.55 ? 0 : 0.45);
+      roomDoors.push(door);
+    };
+    for (const r of ROOMS) addDoor(r.floor, r.door.x, r.door.z, r.door.nx, r.door.nz);
+    for (let f = 0; f < FLOORS; f++) {
+      addDoor(f, 0, -11.5, 0, 1, 1.8); // 中央楼梯
+      addDoor(f, -23, 14.3, 1, 0, 1.4);
+      addDoor(f, 23, 14.3, -1, 0, 1.4);
+      addDoor(f, -26, -9.75, 1, 0, 1.5); // 厕所
+      addDoor(f, 26, -9.75, -1, 0, 1.5);
+    }
+    for (const d of roomDoors) d.pivot.userData.noMerge = true;
+  }
+
+  // ---------- 灰尘 ----------
+  const dust = (() => {
+    const N = 1100;
+    const pos = new Float32Array(N * 3);
+    for (let i = 0; i < N; i++) {
+      pos[i * 3] = -29 + Math.random() * 58;
+      pos[i * 3 + 1] = Math.random() * 19;
+      pos[i * 3 + 2] = -18 + Math.random() * 32;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    const pts = new THREE.Points(geo, new THREE.PointsMaterial({
+      color: 0xaab4c8, size: 0.035, transparent: true, opacity: 0.4, depthWrite: false,
+    }));
+    b.group.add(pts);
+    return pts;
+  })();
+
+  // ---------- 地图房间/门洞 ----------
+  const mapRooms: MapRoom[] = [];
+  for (const r of ROOMS) {
+    mapRooms.push({
+      name: `${r.code} ${r.name}`, floor: r.floor,
+      x0: r.x0, x1: r.x1, z0: r.z0, z1: r.z1,
+    });
+  }
+  for (let f = 0; f < FLOORS; f++) {
+    mapRooms.push({ name: '北走廊', floor: f, x0: -30, x1: 30, z0: -11.5, z1: -8 });
+    mapRooms.push({ name: '西走廊', floor: f, x0: -23, x1: -20, z0: -8, z1: 15 });
+    mapRooms.push({ name: '东走廊', floor: f, x0: 20, x1: 23, z0: -8, z1: 15 });
+    mapRooms.push({ name: '厕所', floor: f, x0: -30, x1: -26, z0: -11.5, z1: -8 });
+    mapRooms.push({ name: '厕所', floor: f, x0: 26, x1: 30, z0: -11.5, z1: -8 });
+    mapRooms.push({ name: '中央楼梯', floor: f, x0: -4, x1: 4, z0: -19, z1: -11.5 });
+    mapRooms.push({ name: '西端楼梯', floor: f, x0: -30, x1: -23, z0: 9, z1: 15 });
+    mapRooms.push({ name: '东端楼梯', floor: f, x0: 23, x1: 30, z0: 9, z1: 15 });
+  }
+  mapRooms.push({ name: '中庭升旗台', floor: 0, x0: -20, x1: 20, z0: -8, z1: 15 });
+  const mapDoorways = roomDoors.map((d) => ({ floor: d.floor, x: d.x, z: d.z, nx: d.nx, nz: d.nz }));
+
+  // ---------- 航点图 ----------
+  const waypoints: Waypoint[] = [];
+  const nodeIndex = new Map<string, number>();
+  const addNode = (x: number, y: number, z: number, floor: number): number => {
+    const key = `${x.toFixed(1)},${y.toFixed(1)},${z.toFixed(1)}`;
+    const existing = nodeIndex.get(key);
+    if (existing !== undefined) return existing;
+    const idx = waypoints.length;
+    waypoints.push({ x, y, z, floor });
+    nodeIndex.set(key, idx);
+    return idx;
+  };
+  const edges = new Map<number, number[]>();
+  const link = (a: number, c: number) => {
+    if (a === c) return;
+    if (!edges.has(a)) edges.set(a, []);
+    if (!edges.has(c)) edges.set(c, []);
+    if (!edges.get(a)!.includes(c)) edges.get(a)!.push(c);
+    if (!edges.get(c)!.includes(a)) edges.get(c)!.push(a);
+  };
+  const clearAt = (x: number, y: number, z: number, rad = 0.5): boolean => {
+    for (const c of b.colliders) {
+      if (c.tag === 'stairbody' || c.tag === 'rail' || c.tag === 'roomdoor') continue;
+      if (c.maxY <= y + 0.15 || c.minY >= y + 2.05) continue;
+      if (x > c.minX - rad && x < c.maxX + rad && z > c.minZ - rad && z < c.maxZ + rad) return false;
+    }
+    return true;
+  };
+  for (let f = 0; f < FLOORS; f++) {
+    const y = f * F;
+    for (const r of ROOMS.filter((rr) => rr.floor === f)) {
+      const cx = (r.x0 + r.x1) / 2, cz = (r.z0 + r.z1) / 2;
+      let best: [number, number] | null = null;
+      let bestD = Infinity;
+      for (let gx = r.x0 + 1.1; gx <= r.x1 - 1.0; gx += 0.9) {
+        for (let gz = r.z0 + 1.1; gz <= r.z1 - 1.0; gz += 0.9) {
+          if (!clearAt(gx, y, gz)) continue;
+          const dd = Math.hypot(gx - cx, gz - cz);
+          if (dd < bestD) { bestD = dd; best = [gx, gz]; }
+        }
+      }
+      if (best) addNode(best[0], y, best[1], f);
+      // 门口节点（门内外）
+      addNode(r.door.x + r.door.nx * 1.3, y, r.door.z + r.door.nz * 1.3, f);
+      addNode(r.door.x - r.door.nx * 1.3, y, r.door.z - r.door.nz * 1.3, f);
+    }
+    for (const x of [-24, -16, -8, 0, 8, 16, 24]) addNode(x, y, -9.75, f);
+    for (const z of [-5, 0, 5, 10, 14]) {
+      addNode(-21.5, y, z, f);
+      addNode(21.5, y, z, f);
+    }
+    addNode(-28, y, -9.75, f); addNode(28, y, -9.75, f); // 厕所
+    // 楼梯链节点
+    for (const s of STAIRS) {
+      const w = s.x1 - s.x0;
+      if (f < FLOORS - 1) {
+        const a1 = addNode(s.x0 + w / 4, y, s.entryZ - s.land - 0.6, f);
+        const a2 = addNode(s.x0 + w / 4, y + 1, s.entryZ - s.land - s.run / 2, f);
+        const a3 = addNode((s.x0 + s.x1) / 2, y + 2, s.entryZ - s.land - s.run - s.land / 2, f);
+        const a4 = addNode(s.x1 - w / 4, y + 3, s.entryZ - s.land - s.run / 2, f);
+        const a5 = addNode(s.x1 - w / 4, y + F, s.entryZ - s.land - 0.6, f + 1);
+        link(a1, a2); link(a2, a3); link(a3, a4); link(a4, a5);
+      }
+      addNode((s.x0 + s.x1) / 2, y, s.entryZ - 0.75, f);
+    }
+  }
+  for (const gx of [-14, -7, 0, 7, 14]) for (const gz of [-4, 3, 10]) addNode(gx, 0, gz, 0);
+  {
+    const byFloor = Array.from({ length: FLOORS }, (_, f) =>
+      b.colliders.filter((c) => c.tag !== 'roomdoor' && c.maxY > f * F + 0.15 && c.minY < f * F + 2.05));
+    const cell = 5;
+    const grid = new Map<string, number[]>();
+    waypoints.forEach((wp, i) => {
+      const k = `${Math.floor(wp.x / cell)},${Math.floor(wp.z / cell)}`;
+      if (!grid.has(k)) grid.set(k, []);
+      grid.get(k)!.push(i);
+    });
+    for (let i = 0; i < waypoints.length; i++) {
+      const a = waypoints[i];
+      for (let gx = -2; gx <= 2; gx++) for (let gz = -2; gz <= 2; gz++) {
+        const bucket = grid.get(`${Math.floor(a.x / cell) + gx},${Math.floor(a.z / cell) + gz}`);
+        if (!bucket) continue;
+        for (const j of bucket) {
+          if (j <= i) continue;
+          const c = waypoints[j];
+          if (Math.abs(a.y - c.y) > 0.1) continue;
+          const d = Math.hypot(a.x - c.x, a.z - c.z);
+          if (d > 9.5 || d < 0.01) continue;
+          if (hasLineOfSight(byFloor[a.floor], a.x, a.y, a.z, c.x, c.y, c.z,
+            { bodyBlock: true, ignoreRoomDoors: true })) link(i, j);
+        }
+      }
+    }
+    const parent = waypoints.map((_, i) => i);
+    const find = (a: number): number => (parent[a] === a ? a : (parent[a] = find(parent[a])));
+    for (const [a, list] of edges) for (const c of list) parent[find(a)] = find(c);
+    for (let iter = 0; iter < 120; iter++) {
+      const roots = new Set(waypoints.map((_, i) => find(i)));
+      if (roots.size <= 1) break;
+      let bestA = -1, bestC = -1, bestScore = Infinity;
+      for (let i = 0; i < waypoints.length; i++) {
+        for (let j = i + 1; j < waypoints.length; j++) {
+          if (find(i) === find(j)) continue;
+          const a = waypoints[i], c = waypoints[j];
+          if (Math.abs(a.y - c.y) > 4.1) continue;
+          if (Math.abs(a.y - c.y) > 0.1 && Math.hypot(a.x - c.x, a.z - c.z) < 1.5) continue;
+          const d = Math.hypot(a.x - c.x, a.z - c.z) + Math.abs(a.y - c.y) * 2;
+          const los = hasLineOfSight(b.colliders, a.x, a.y, a.z, c.x, c.y, c.z,
+            { bodyBlock: true, ignoreRoomDoors: true });
+          const score = los ? d : 1000 + d;
+          if (score < bestScore) { bestScore = score; bestA = i; bestC = j; }
+        }
+      }
+      if (bestA < 0) break;
+      link(bestA, bestC);
+      parent[find(bestA)] = find(bestC);
+    }
+  }
+
+  // ---------- 女鬼出生候选 ----------
+  const ghostSpawns: GhostSpawnCandidate[] = [];
+  {
+    const fractions = [-0.3, -0.15, 0, 0.15, 0.3];
+    for (const r of ROOMS) {
+      const y = r.floor * F;
+      const cx = (r.x0 + r.x1) / 2, cz = (r.z0 + r.z1) / 2;
+      const w = r.x1 - r.x0, d = r.z1 - r.z0;
+      for (const fx of fractions) for (const fz of fractions) {
+        const x = cx + fx * w, z = cz + fz * d;
+        if (x < r.x0 + 1 || x > r.x1 - 1 || z < r.z0 + 1 || z > r.z1 - 1) continue;
+        if (!clearAt(x, y, z)) continue;
+        if (r.floor === 0 && Math.hypot(x - 0, z - 6) < 15) continue;
+        let nearest: Waypoint | null = null;
+        let nearestD = Infinity;
+        for (const wp of waypoints) {
+          if (wp.floor !== r.floor || Math.abs(wp.y - y) > 0.1) continue;
+          const dd = Math.hypot(wp.x - x, wp.z - z);
+          if (dd < nearestD) { nearestD = dd; nearest = wp; }
+        }
+        if (!nearest || nearestD > 9) continue;
+        if (!hasLineOfSight(b.colliders, x, y, z, nearest.x, nearest.y, nearest.z,
+          { ignoreRoomDoors: true })) continue;
+        ghostSpawns.push({ x, y, z, floor: r.floor, room: `${r.code} ${r.name}` });
+      }
+    }
+  }
+
+  const auditMeshes: AuditMesh[] = [];
+  {
+    b.group.updateMatrixWorld(true);
+    const box = new THREE.Box3();
+    b.group.children.forEach((root, rootIdx) => {
+      root.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        box.setFromObject(mesh);
+        if (box.isEmpty() || !Number.isFinite(box.min.x)) return;
+        const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+        auditMeshes.push({
+          min: [box.min.x, box.min.y, box.min.z],
+          max: [box.max.x, box.max.y, box.max.z],
+          root: rootIdx,
+          transparent: !!(mat as THREE.Material)?.transparent,
+          name: mesh.name || root.name || '',
+        });
+      });
+    });
+  }
+  void mergeGeometries;
+
+  // ---------- 双出口：东西翼消防暗门 + 合闸点（104/508）+ 警报灯 ----------
+  const alarmMats: THREE.MeshStandardMaterial[] = [];
+  const sideExits = [
+    buildSideExit(b, 0, '西翼消防暗门', -21.5, 0, 14.78, Math.PI, darkMat),
+    buildSideExit(b, 1, '东翼消防暗门', 21.5, 0, 14.78, Math.PI, darkMat),
+  ];
+  const switchPoints = [
+    buildSwitchPoint(b, 0, '104配电监控室合闸', 28, 0, -18.72, 0),
+    buildSwitchPoint(b, 1, '508顶层电控室合闸', 29.72, 16, 5.5, -Math.PI / 2),
+  ];
+  for (let f = 0; f < FLOORS; f++) {
+    buildAlarmLamp(b, -12, f * F + 3.3, -11.2, 0, alarmMats);
+    buildAlarmLamp(b, 12, f * F + 3.3, -11.2, 0, alarmMats);
+    buildAlarmLamp(b, -22.7, f * F + 3.3, 5.5, Math.PI / 2, alarmMats);
+    buildAlarmLamp(b, 22.7, f * F + 3.3, 5.5, -Math.PI / 2, alarmMats);
+  }
+
+  return {
+    mapId: 'school',
+    group: b.group,
+    colliders: b.colliders,
+    keys, keySpots, notes, wardrobes, roomDoors,
+    candles: b.candles,
+    waypoints, edges, ghostSpawns,
+    rooms: mapRooms,
+    doorways: mapDoorways,
+    doorPos: new THREE.Vector3(0, 0, 14.4),
+    sideExits, switchPoints, alarmMats,
+    windowGlass: glassMat, // 闪电时全部窗户玻璃同步闪白
+    doorChains: gateChains,
+    dust,
+    auditMeshes,
+    standables: b.standables,
+  };
+}

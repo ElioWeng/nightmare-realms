@@ -100,9 +100,9 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
-      - name: Install headless Chromium
+      - name: Locate headless Chromium
         run: |
-          npx -y playwright@1.57.0 install --with-deps chromium
-          echo "CHROME_PATH=$(find ~/.cache/ms-playwright -name chrome -type f | head -1)" >> "$GITHUB_ENV"
+          which google-chrome chromium-browser chromium || true
+          echo "CHROME_PATH=$(which google-chrome || which chromium-browser || which chromium)" >> "$GITHUB_ENV"
       - name: iOS shell sim host + Android web guest via online signaling
         run: timeout 600 node scripts/cross-end-mp-test.mjs

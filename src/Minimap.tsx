@@ -36,17 +36,18 @@ function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, data: Mini
   const ms = 1; // 新古堡真实坐标，不再缩放
   const halfW = hospital ? HOSPITAL.halfW : school ? SCHOOL.halfW : CASTLE_NEW.halfW;
   const halfD = hospital ? HOSPITAL.halfD : school ? SCHOOL.halfD : CASTLE_NEW.halfD;
-  const MW = halfW * 2, MD = halfD * 2;
+  const zMin = school ? -19 : -halfD; // 学校含操场 z[-19,56]
+  const MW = halfW * 2, MD = school ? 75 : halfD * 2;
   // 按缩放重绘（文字/线条/标记都重新画，不拉伸位图，放大不糊）
   const scale = Math.min((w - pad * 2) / MW, (h - pad * 2) / MD) * zoom;
   const ox = (w - MW * scale) / 2 + (opts.view?.tx ?? 0);
   const oy = (h - MD * scale) / 2 + (opts.view?.ty ?? 0);
   const X = (x: number) => ox + (x + halfW) * scale;
-  const Y = (z: number) => oy + (z + halfD) * scale; // 北（-z）在上
+  const Y = (z: number) => oy + (z - zMin) * scale; // 北（-z）在上
 
   // 楼板底
   ctx.fillStyle = hospital ? 'rgba(13,24,20,0.88)' : school ? 'rgba(14,17,28,0.88)' : 'rgba(22,16,12,0.88)';
-  ctx.fillRect(X(-halfW), Y(-halfD), MW * scale, MD * scale);
+  ctx.fillRect(X(-halfW), Y(zMin), MW * scale, MD * scale);
 
   // 房间轮廓
   for (const r of data.rooms) {
@@ -159,7 +160,7 @@ function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, data: Mini
     ctx.strokeStyle = 'rgba(0,0,0,0.6)';
     ctx.strokeRect(dx - dw / 2, dy - dh / 2, dw, dh);
     if (full) {
-      const label = hospital ? '急诊大门（出口）' : school ? '校门铁闸（出口）' : '正门（出口）';
+      const label = hospital ? '急诊大门（出口）' : school ? '操场中央铁门（出口）' : '正门（出口）';
       ctx.font = 'bold 13px sans-serif';
       const lw = ctx.measureText(label).width + 12;
       const lx = Math.max(pad + lw / 2, Math.min(w - pad - lw / 2, dx));

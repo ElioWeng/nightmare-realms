@@ -11,6 +11,12 @@ const config: CapacitorConfig = {
   },
   android: {
     backgroundColor: '#05060a',
+    // 虚拟安卓老 WebView 对 https://localhost scheme 白屏：改 http + cleartext
+    allowMixedContent: true,
+  },
+  server: {
+    androidScheme: 'http',
+    cleartext: true,
   },
 };
 

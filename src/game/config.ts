@@ -141,12 +141,12 @@ export const MAPS: Record<MapId, MapTheme> = {
     id: 'school',
     name: '午夜废弃学校',
     subtitle: 'MIDNIGHT ABANDONED SCHOOL',
-    tagline: 'U字形五层教学楼 · 40 间教室 · 中庭升旗台 · 10 把钥匙',
+    tagline: 'U字形五层教学楼 · 5 节点找线索解谜 · 操场撤离',
     itemName: '钥匙',
     itemUnit: '把',
     hideName: '储物柜',
     noteName: '纸条',
-    doorName: '校门铁闸',
+    doorName: '操场中央铁门',
     fogColor: 0x0a0f16,
     fogDensity: 0.026, // 深色体积雾：走廊尽头阴冷潮湿；中庭仰视 5 层立面仍可见
     hemiSky: 0x46586e, // 冷蓝灰环境光

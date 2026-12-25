@@ -29,6 +29,7 @@ export interface RoomDoor {
   id: number; floor: number; x: number; z: number; nx: number; nz: number;
   width: number; pivot: THREE.Group; swing: 1 | -1; initialAnim: number;
   collider: Collider; // 动态碰撞：关门挡人挡视线，开门缩到铰链侧
+  lockMesh?: THREE.Group; // 学校解谜挂锁视觉（engine 按锁定状态显隐）
 }
 export interface Wardrobe {
   id: number; pos: THREE.Vector3; front: THREE.Vector3; floor: number;
@@ -97,6 +98,24 @@ export interface CastleData {
   sideExits?: SideExit[]; // 双出口分支侧门
   switchPoints?: SwitchPoint[]; // 合闸点
   alarmMats?: THREE.MeshStandardMaterial[]; // 警报灯材质（合闸后频闪）
+  puzzle?: PuzzleData; // 学校 5 节点解谜（仅学校图）
+}
+
+/** 学校解谜交互点（engine 状态机按 id 推进） */
+export interface PuzzlePoint { id: string; pos: THREE.Vector3; label: string }
+export interface PuzzleData {
+  points: PuzzlePoint[];
+  doorIdByCode: Record<string, number>; // 房间号 -> roomDoor id
+  stairDoorIds: { floor: number; id: number }[]; // 各层楼梯铁门
+  uvDigitsMat: THREE.MeshBasicMaterial; // UV 荧光数字（engine 按 UV 模式/距离改 opacity，贴图按种子重绘）
+  uvDigitsCanvas: HTMLCanvasElement;
+  sideDoorColliders: Collider[]; // 1F 通往操场侧门碰撞（解锁后 engine 移除）
+  sideDoorLeaves: THREE.Group[]; // 侧门门扇（解锁后旋转打开）
+  gatePos: THREE.Vector3; // 操场中央铁门
+  gateCollider: Collider;
+  gateLeaf: THREE.Group;
+  gateLampMats: THREE.MeshStandardMaterial[]; // 门顶警示灯
+  propGroups: Record<string, THREE.Group>; // 关键道具模型（拾取后隐藏）
 }
 
 /** 侧门视觉：门框+门扇+EXIT 灯箱+状态灯，贴墙面（ry 为朝向室内的法线方向） */

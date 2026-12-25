@@ -190,7 +190,7 @@ export type NetMessage =
   | { t: 'start'; mapId: MapId; seed?: number; difficulty?: Difficulty } // seed=女鬼出生种子（房主生成）
   | { t: 'restart'; mapId: MapId; seed?: number; difficulty?: Difficulty }
   | { t: 'me'; s: NetPlayerState }
-  | { t: 'state'; p: Record<string, NetPlayerState>; m: NetMonsterState; d?: NetDownedState[]; inv?: Record<string, number>; sw?: { p: number; u: boolean } }
+  | { t: 'state'; p: Record<string, NetPlayerState>; m: NetMonsterState; d?: NetDownedState[]; inv?: Record<string, number>; sw?: { p: number; u: boolean }; pz?: Record<string, boolean | number> }
   | { t: 'pickup'; kind: string; id: number }
   | { t: 'wardrobe'; id: number; open: boolean } // 柜门开关同步
   | { t: 'roomdoor'; id: number; open: boolean } // 房间门开关同步
@@ -205,6 +205,8 @@ export type NetMessage =
   | { t: 'sideexit'; id: number }
   | { t: 'escaped'; who: string; exit: string }
   | { t: 'switchUnlocked' }
+  | { t: 'puzzle'; action: string; code?: string } // 学校解谜：客人请求房主判定
+  | { t: 'puzzleState'; flags: Record<string, boolean | number> } // 房主广播解谜状态
   | { t: 'gameover'; caught: string; caughtName: string }
   | { t: 'downed'; who: string; whoName: string }
   | { t: 'revived'; who: string; whoName: string; byName: string }

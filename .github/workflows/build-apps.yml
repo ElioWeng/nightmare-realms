@@ -45,9 +45,15 @@ jobs:
         working-directory: android
         run: ./gradlew assembleDebug --console=plain
       - name: Collect APK
-        run: |
-          cp android/app/build/outputs/apk/debug/app-debug.apk NightmareRealms.apk
-          cp NightmareRealms.apk NightmareRealms-lite.apk
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk NightmareRealms.apk
+      # lite：单文件内联 ES2017 IIFE 老 WebView 兼容构建（虚拟安卓白屏修复）
+      - run: npm run build:lite
+      - run: npx cap sync android
+      - name: Build lite APK
+        working-directory: android
+        run: ./gradlew assembleDebug --console=plain
+      - name: Collect lite APK
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk NightmareRealms-lite.apk
       - uses: actions/upload-artifact@v4
         with:
           name: NightmareRealms-apk
@@ -116,8 +122,32 @@ jobs:
             NightmareRealms.deb
 
 
+  linux-arm64:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Build ARM64 AppImage and deb
+        run: npx electron-builder --linux AppImage deb --arm64 --publish never
+      - name: Collect ARM64 packages
+        run: |
+          ls -lh release-linux/*.AppImage release-linux/*.deb
+          cp release-linux/*.AppImage NightmareRealms-arm64.AppImage
+          cp release-linux/*.deb NightmareRealms-arm64.deb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NightmareRealms-linux-arm64
+          path: |
+            NightmareRealms-arm64.AppImage
+            NightmareRealms-arm64.deb
+
   release:
-    needs: [android, ios, linux]
+    needs: [android, ios, linux, linux-arm64]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -129,14 +159,17 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: NightmareRealms-linux
+      - uses: actions/download-artifact@v4
+        with:
+          name: NightmareRealms-linux-arm64
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          ls -lh NightmareRealms.apk NightmareRealms-lite.apk NightmareRealms.ipa NightmareRealms.AppImage NightmareRealms.deb
+          ls -lh NightmareRealms.apk NightmareRealms-lite.apk NightmareRealms.ipa NightmareRealms.AppImage NightmareRealms.deb NightmareRealms-arm64.AppImage NightmareRealms-arm64.deb
           gh release create "${{ inputs.release_tag }}" \
-            NightmareRealms.apk NightmareRealms-lite.apk NightmareRealms.ipa NightmareRealms.AppImage NightmareRealms.deb \
+            NightmareRealms.apk NightmareRealms-lite.apk NightmareRealms.ipa NightmareRealms.AppImage NightmareRealms.deb NightmareRealms-arm64.AppImage NightmareRealms-arm64.deb \
             --repo "${{ github.repository }}" \
             --title "NIGHTMARE REALMS ${{ inputs.release_tag }}" \
-            --notes "iPhone: unsigned IPA, sign with SideStore. Android: debug-signed APK (lite startup path, virtual-Android friendly), install directly. Linux: AppImage (chmod +x, double-click) or deb (sudo apt install ./NightmareRealms.deb). Multiplayer signaling via https://nightmare.foliamusic.dpdns.org" \
-            || gh release upload "${{ inputs.release_tag }}" NightmareRealms.apk NightmareRealms-lite.apk NightmareRealms.ipa NightmareRealms.AppImage NightmareRealms.deb --repo "${{ github.repository }}" --clobber
+            --notes "iPhone: unsigned IPA, sign with SideStore. Android: debug-signed APK (lite startup path, virtual-Android friendly), install directly. Linux x86_64: AppImage/deb; Linux ARM64: NightmareRealms-arm64.AppImage/deb (chmod +x). School map: 5-node clue puzzle + playground escape. Multiplayer signaling via https://nightmare.foliamusic.dpdns.org" \
+            || gh release upload "${{ inputs.release_tag }}" NightmareRealms.apk NightmareRealms-lite.apk NightmareRealms.ipa NightmareRealms.AppImage NightmareRealms.deb NightmareRealms-arm64.AppImage NightmareRealms-arm64.deb --repo "${{ github.repository }}" --clobber

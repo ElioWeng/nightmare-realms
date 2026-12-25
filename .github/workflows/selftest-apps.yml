@@ -2,6 +2,11 @@ name: Selftest IPA APK
 
 on:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release tag to test'
+        required: false
+        default: 'v1.0.3'
 
 permissions:
   contents: read
@@ -16,7 +21,7 @@ jobs:
           node-version: 24
       - name: Download release APK
         run: |
-          curl -L -o NightmareRealms.apk https://github.com/ElioWeng/nightmare-realms/releases/download/v1.0.1/NightmareRealms.apk
+          curl -L -o NightmareRealms.apk https://github.com/ElioWeng/nightmare-realms/releases/download/${{ inputs.release_tag }}/NightmareRealms.apk
           ls -lh NightmareRealms.apk
       - name: Enable KVM
         run: |
@@ -107,3 +112,37 @@ jobs:
           echo "CHROME_PATH=$(which google-chrome || which chromium-browser || which chromium)" >> "$GITHUB_ENV"
       - name: iOS shell sim host + Android web guest via online signaling
         run: timeout 600 node scripts/cross-end-mp-test.mjs
+
+  android-old-api:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download lite APK
+        run: |
+          curl -L -o NightmareRealms-lite.apk https://github.com/ElioWeng/nightmare-realms/releases/download/${{ inputs.release_tag }}/NightmareRealms-lite.apk
+          ls -lh NightmareRealms-lite.apk
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Install lite on API 26 and screenshot menu
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 26
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          script: |
+            adb install -r NightmareRealms-lite.apk
+            adb shell monkey -p com.elioweng.nightmarerealms -c android.intent.category.LAUNCHER 1
+            sleep 30
+            adb exec-out screencap -p > android-lite-api26.png
+            PID=$(adb shell pidof com.elioweng.nightmarerealms | tr -d '\r')
+            echo "lite api26 pid $PID"
+            test -n "$PID"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-lite-api26-shots
+          path: android-lite-api26.png

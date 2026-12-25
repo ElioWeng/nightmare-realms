@@ -26,7 +26,7 @@ const initialHud: HudState = {
   canRevive: false, reviveTargetName: '', reviveProgress: 0, invuln: 0, rescueMarkers: [],
   difficulty: 'low', ghostCount: 1,
   exitGuide: null, switchProgress: 0, switchUnlocked: false, alarm: false,
-  escapedExit: '', escapedList: [],
+  escapedExit: '', escapedList: [], puzzle: null,
 };
 
 function KeyIcon({ active, hospital = false }: { active: boolean; hospital?: boolean }) {
@@ -323,6 +323,8 @@ export default function App() {
   const [mpToast, setMpToast] = useState('');
   const [inMp, setInMp] = useState(false);
   const [mateFloors, setMateFloors] = useState<{ name: string; color: number; floor: number }[]>([]);
+  const [journalOpen, setJournalOpen] = useState(false);
+  const [padInput, setPadInput] = useState('');
   const sessionRef = useRef<NetSession | null>(null);
   const playersRef = useRef<NetPlayerInfo[]>([]);
   const remoteStatesRef = useRef<Record<string, NetPlayerState>>({});
@@ -340,6 +342,8 @@ export default function App() {
     onNetSideExit: (id: number) => void;
     onSwitchUnlocked: () => void;
     onEscaped: (who: string, exitName: string) => void;
+    onPuzzleAction: (action: string, code?: string) => void;
+    onPuzzleSync: () => void;
   } | null>(null);
 
   useEffect(() => { phaseRef.current = phase; }, [phase]);
@@ -485,6 +489,8 @@ export default function App() {
       onNetSideExit: (id) => mpLogicRef.current?.onNetSideExit(id),
       onSwitchUnlocked: () => mpLogicRef.current?.onSwitchUnlocked(),
       onEscaped: (who, exitName) => mpLogicRef.current?.onEscaped(who, exitName),
+      onPuzzleAction: (action, code) => mpLogicRef.current?.onPuzzleAction(action, code),
+      onPuzzleSync: () => mpLogicRef.current?.onPuzzleSync(),
       onPhase: (p) => {
         setPhase(p);
         if ((p === 'jumpscare' || p === 'gameover' || p === 'win') && document.pointerLockElement) {
@@ -676,6 +682,9 @@ export default function App() {
       } else if (msg.t === 'sideexit') {
         const se = game.sideExitName(msg.id);
         if (se && hudRef.current.switchUnlocked) game.recordEscape(fromId, se);
+      } else if (msg.t === 'puzzle') {
+        if (msg.action === 'escapedGate') game.recordEscape(fromId, '操场中央铁门');
+        else game.puzzleAction(msg.action, msg.code, false);
       }
       return;
     }
@@ -714,6 +723,7 @@ export default function App() {
         game.applyMonsterNetState(msg.m);
         game.applyDownedSync(msg.d, msg.inv);
         if (msg.sw) game.applySwitchUnlocked(msg.sw.u ? 1 : msg.sw.p);
+        if (msg.pz) game.applyPuzzleSync(msg.pz as never);
         break;
       }
       case 'picked':
@@ -730,6 +740,9 @@ export default function App() {
         break;
       case 'switchUnlocked':
         game.applySwitchUnlocked(1);
+        break;
+      case 'puzzleState':
+        game.applyPuzzleSync(msg.flags as never);
         break;
       case 'downed':
         showToast(msg.who === session.myId
@@ -1146,6 +1159,17 @@ export default function App() {
           session.broadcast({ t: 'win' });
         }
       },
+      onPuzzleAction: (action, code) => {
+        const session = sessionRef.current;
+        if (!session) return;
+        if (!session.isHost) session.send({ t: 'puzzle', action, code });
+      },
+      onPuzzleSync: () => {
+        const session = sessionRef.current;
+        const game = gameRef.current;
+        if (!session?.isHost || !game) return;
+        session.broadcast({ t: 'puzzleState', flags: game.getPuzzleSync() as never });
+      },
       onDowned: (who) => {
         const session = sessionRef.current;
         if (!session?.isHost) return;
@@ -1184,6 +1208,7 @@ export default function App() {
           d: game.getDownedSync(),
           inv: game.getInvulnSync(),
           sw: game.getSwitchSync(),
+          pz: game.getPuzzleSync() as never,
         });
       } else {
         session.send({ t: 'me', s: game.getLocalNetState() });
@@ -1568,11 +1593,20 @@ export default function App() {
         <>
           {/* 手机窄屏：胶囊不换行不竖排、收紧间距，给右上小地图留位（巡检 390 宽实拍曾叠字） */}
           <div className="pointer-events-none absolute left-3 top-3 z-20 flex max-w-[calc(100vw-158px)] flex-wrap items-center gap-1.5 pt-[env(safe-area-inset-top)] sm:max-w-none sm:gap-3">
+            {hud.puzzle ? (
+              <div className="glass-soft flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1.5 sm:px-3">
+                <span className="text-sm text-indigo-100/95">{hud.puzzle.objective}</span>
+                {hud.puzzle.items.length > 0 && (
+                  <span className="text-[11px] text-white/60">{hud.puzzle.items.join(' · ')}</span>
+                )}
+              </div>
+            ) : (
             <div className="glass-soft flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1.5 sm:px-3">
               <KeyIcon active={hud.keys > 0} hospital={hosp} />
               <span className="text-sm text-amber-100/90">{theme.itemName} {hud.keys}/10</span>
               <span className="text-[11px] text-white/55">本层{hud.floorKeysFound}/{hud.floorKeysTotal}</span>
             </div>
+            )}
             <div className="glass-soft shrink-0 whitespace-nowrap rounded-full px-2.5 py-1.5 text-sm tracking-widest sm:px-3">
               {hud.floor}F
             </div>
@@ -1766,6 +1800,17 @@ export default function App() {
             </div>
           )}
 
+          {phase === 'playing' && hud.puzzle && hud.puzzle.gateProgress > 0 && !hud.puzzle.gateOpen && (
+            <div className="pointer-events-none absolute bottom-[31%] left-1/2 z-20 w-56 -translate-x-1/2">
+              <div className="glass rounded-full px-4 py-2 text-center text-xs tracking-[0.25em] text-red-100">
+                推开铁门 {Math.round(hud.puzzle.gateProgress * 100)}%
+                <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-white/15">
+                  <div className="h-full rounded-full bg-red-400" style={{ width: `${hud.puzzle.gateProgress * 100}%` }} />
+                </div>
+              </div>
+            </div>
+          )}
+
           {hud.prompt && phase === 'playing' && !hud.canRevive && (
             <div className="pointer-events-none absolute bottom-[24%] left-1/2 z-20 -translate-x-1/2 sm:bottom-[18%]">
               <div className="glass flex items-center gap-2.5 rounded-full py-2 pl-2.5 pr-5 text-[15px]">
@@ -1885,7 +1930,7 @@ export default function App() {
       {phase === 'playing' && hud.noteText && (
         <div className="absolute inset-0 z-40 flex items-center justify-center bg-black/45 p-5">
           <div className="glass fade-up w-full max-w-[440px] rounded-[26px] p-7">
-            <p className="text-[11px] tracking-[0.45em] text-amber-200/70">{theme.noteName} {hud.notesFound}/8</p>
+            <p className="text-[11px] tracking-[0.45em] text-amber-200/70">{hud.puzzle ? '线索 · 已记进线索本' : `${theme.noteName} ${hud.notesFound}/8`}</p>
             <h3 className="mt-2 text-2xl font-bold tracking-wide text-amber-50">{hud.noteTitle}</h3>
             <p className="mt-4 whitespace-pre-line text-[15px] leading-8 text-white/85">{hud.noteText}</p>
             <button
@@ -1895,8 +1940,120 @@ export default function App() {
               收起
             </button>
             <p className="mt-3 text-center text-xs text-white/40">
-              {isTouch ? '点「收起」继续——读的时候它不会动' : `按 ${keyLabel(bindings.interact)} 收起——读的时候它不会动`}
+              {hud.puzzle ? '读的时候她不会停——听见心跳就赶紧收起躲柜子'
+                : isTouch ? '点「收起」继续——读的时候它不会动' : `按 ${keyLabel(bindings.interact)} 收起——读的时候它不会动`}
             </p>
+          </div>
+        </div>
+      )}
+
+      {/* 学校解谜：线索本 + UV 切换按钮（随时打开，游戏不暂停） */}
+      {phase === 'playing' && hud.puzzle && (
+        <div className="absolute bottom-[24%] left-3 z-30 flex flex-col gap-2 sm:bottom-[18%]">
+          <button
+            aria-label="打开线索本"
+            data-journal-btn="1"
+            className="glass-soft flex h-14 w-14 flex-col items-center justify-center rounded-full text-[11px] text-indigo-100 active:scale-95"
+            onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); setJournalOpen(true); }}
+          >
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+              <path d="M5 3h13a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H5zM5 3v18M9 8h6M9 12h6" strokeLinecap="round" />
+            </svg>
+            线索本
+          </button>
+          {hud.puzzle.hasUv && (
+            <button
+              aria-label="切换 UV 紫光灯"
+              aria-pressed={hud.puzzle.uvOn}
+              data-uv-btn="1"
+              className={`glass-soft flex h-14 w-14 flex-col items-center justify-center rounded-full text-[11px] active:scale-95 ${hud.puzzle.uvOn ? 'text-violet-200 ring-2 ring-violet-400/80' : 'text-white/85'}`}
+              onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); gameRef.current?.toggleUv(); }}
+            >
+              <span className="font-sans text-base font-black leading-none">UV</span>
+              {hud.puzzle.uvOn ? '紫光开' : '紫光'}
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* 线索本界面：只收录已发现线索，无任务箭头/穿墙高亮；打开时游戏不暂停 */}
+      {phase === 'playing' && hud.puzzle && journalOpen && (
+        <div className="absolute inset-0 z-40 flex items-center justify-center bg-black/45 p-5" data-journal="1">
+          <div className="glass fade-up max-h-[86vh] w-full max-w-[460px] overflow-y-auto rounded-[26px] p-6">
+            <p className="text-[11px] tracking-[0.45em] text-indigo-200/70">线索本 · {hud.puzzle.objective}</p>
+            {hud.puzzle.journal.length === 0 && (
+              <p className="mt-4 text-[15px] leading-8 text-white/70">还没有线索。先去 108 门卫室看看。</p>
+            )}
+            {hud.puzzle.journal.map((e) => (
+              <div key={e.id} className="mt-4 border-t border-white/10 pt-3">
+                <h4 className="text-[15px] font-bold text-indigo-50">{e.title}</h4>
+                <p className="mt-1 whitespace-pre-line text-sm leading-7 text-white/80">{e.text}</p>
+              </div>
+            ))}
+            <button
+              onClick={(e) => { e.currentTarget.blur(); setJournalOpen(false); }}
+              className="glass-soft mt-6 w-full rounded-full py-3 text-[15px] tracking-[0.3em] text-white/90 active:scale-[0.98]"
+            >
+              合上（她不会停）
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* 密码盘：输码时游戏不暂停，女鬼实时巡逻 */}
+      {phase === 'playing' && hud.puzzle && hud.puzzle.pad && (
+        <div className="absolute inset-0 z-40 flex items-center justify-center bg-black/40 p-5" data-puzzle-pad={hud.puzzle.pad}>
+          <div className="glass fade-up w-full max-w-[320px] rounded-[26px] p-6 text-center">
+            <p className="text-[11px] tracking-[0.4em] text-amber-200/70">
+              {hud.puzzle.pad === 'fuse' ? '铁皮箱密码' : hud.puzzle.pad === 'safe' ? '保险箱密码' : '刷卡 · 真相密码'}
+            </p>
+            <div className="mt-3 flex justify-center gap-2" aria-label="已输入密码">
+              {[0, 1, 2, 3].map((i) => (
+                <span key={i} className="flex h-12 w-11 items-center justify-center rounded-xl bg-black/50 font-sans text-2xl font-black text-amber-100 ring-1 ring-white/20">
+                  {padInput[i] ?? '·'}
+                </span>
+              ))}
+            </div>
+            <div className="mt-4 grid grid-cols-3 gap-2">
+              {['1', '2', '3', '4', '5', '6', '7', '8', '9', '清', '0', '退'].map((k) => (
+                <button
+                  key={k}
+                  aria-label={`密码键 ${k}`}
+                  className="glass-soft rounded-2xl py-3 font-sans text-lg font-bold text-white/90 active:scale-95"
+                  onPointerDown={(e) => {
+                    e.preventDefault(); e.stopPropagation();
+                    if (k === '清') setPadInput('');
+                    else if (k === '退') setPadInput((v) => v.slice(0, -1));
+                    else setPadInput((v) => (v.length < 4 ? v + k : v));
+                  }}
+                >
+                  {k}
+                </button>
+              ))}
+            </div>
+            <button
+              aria-label="确认密码"
+              disabled={padInput.length !== 4}
+              className="mt-4 w-full rounded-full bg-amber-400/85 py-3 text-[15px] font-bold tracking-[0.3em] text-black disabled:opacity-35"
+              onPointerDown={(e) => {
+                e.preventDefault(); e.stopPropagation();
+                gameRef.current?.submitPuzzleCode(padInput);
+                setPadInput('');
+              }}
+            >
+              确认
+            </button>
+            <button
+              className="glass-soft mt-2 w-full rounded-full py-2.5 text-sm tracking-[0.3em] text-white/80"
+              onPointerDown={(e) => {
+                e.preventDefault(); e.stopPropagation();
+                gameRef.current?.closePuzzlePad();
+                setPadInput('');
+              }}
+            >
+              先躲起来
+            </button>
+            <p className="mt-3 text-xs text-red-200/70">输码时她不会停——听见心跳就关掉躲柜子</p>
           </div>
         </div>
       )}
@@ -1920,9 +2077,7 @@ export default function App() {
             </p>
             <p className="mx-auto mt-4 max-w-[440px] text-[15px] leading-7 text-white/75">
               {school ? (
-                <>你站在午夜废弃学校的中庭升旗台下，三面是五层教学楼。集齐散落在 40 间教室里的
-                <span className="text-indigo-300"> 10 把钥匙</span>（每层 2 把），回到中庭南校门铁闸逃出去——
-                但 {DIFFICULTY_GHOSTS[difficulty]} 只女鬼正在走廊里飘荡，她听脚步声而来。听见铃声和心跳，就说明近了。</>
+                <>你站在午夜废弃学校的中庭升旗台下，南校门焊死了。整栋楼层层上锁，只能<span className="text-indigo-300"> 一节节找线索解锁</span>：值班记录、UV 紫光灯、密码箱、配电房、保险箱，最后冲过操场中央铁门——但 {DIFFICULTY_GHOSTS[difficulty]} 只女鬼正在走廊里飘荡，解谜时她不会停。</>
               ) : hosp ? (
                 <>你被锁在废弃的市立现代综合医院里。集齐散落在各科室的
                 <span className="text-emerald-300"> 10 张门禁卡</span>，回到 1F 急诊大门刷卡逃出去——

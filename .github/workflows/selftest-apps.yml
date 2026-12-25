@@ -100,6 +100,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+      - run: npm i --no-save playwright-core@1.57.0
       - name: Locate headless Chromium
         run: |
           which google-chrome chromium-browser chromium || true

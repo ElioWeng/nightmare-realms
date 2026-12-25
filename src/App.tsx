@@ -149,7 +149,7 @@ export default function App() {
     return () => cancelAnimationFrame(raf);
   }, [showFps]);
   // 画质档位低/中/高/最高 + 帧率上限30/60/90/120，即时生效保存。
-  // 软件版（Capacitor 原生）默认最高+120；网页版默认高（自适应）+120。
+  // 软件版默认高（自适应防 WKWebView 内存闪退）+120；最高档保留但带内存保护自动降档。
   const isNativeApp = (() => {
     try {
       const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
@@ -158,18 +158,19 @@ export default function App() {
   })();
   const [quality, setQuality] = useState<'low' | 'mid' | 'high' | 'max'>(() => {
     try {
-      const v = localStorage.getItem('nightmare-quality2') || localStorage.getItem('nightmare-quality');
+      const v = localStorage.getItem('nightmare-quality3')
+        || (isNativeApp ? null : localStorage.getItem('nightmare-quality2'));
       if (v === 'low' || v === 'mid' || v === 'high' || v === 'max') return v;
       if (v === 'balanced') return 'high';
       if (v === 'smooth') return 'low';
     } catch { /* ignore */ }
-    return isNativeApp ? 'max' : 'high';
+    return 'high';
   });
   const qualityRef = useRef(quality);
   const applyQuality = useCallback((q: 'low' | 'mid' | 'high' | 'max') => {
     qualityRef.current = q;
     setQuality(q);
-    try { localStorage.setItem('nightmare-quality2', q); } catch { /* ignore */ }
+    try { localStorage.setItem('nightmare-quality3', q); } catch { /* ignore */ }
     gameRef.current?.setQualityMode(q);
   }, []);
   const [fpsCap, setFpsCap] = useState<number>(() => {
@@ -2602,7 +2603,7 @@ export default function App() {
             <div className="mt-3 rounded-2xl bg-white/[0.04] px-4 py-3">
               <span className="block text-left text-[15px] tracking-wider text-white/85">画质</span>
               <span className="mt-0.5 block text-left text-[11px] leading-4 text-white/45">
-                最高：纹理/阴影/后期全开不自动降；高：自适应保流畅；中/低：优先帧率
+                最高：全开但内存保护会自动降档防闪退；高：自适应保流畅（软件版默认）；中/低：优先帧率
               </span>
               <div className="mt-2.5 grid grid-cols-4 gap-2" role="radiogroup" aria-label="画质档位">
                 {([['low', '低'], ['mid', '中'], ['high', '高'], ['max', '最高']] as const).map(([q, label]) => (

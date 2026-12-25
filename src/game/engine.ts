@@ -214,16 +214,26 @@ export class Game {
   private postEnabled = false; // 测试/调试读数
   private qualityStage = 0; // 0=全开 1=关后处理 2=像素比-0.25 3=阴影512 4..6=像素比继续降
   // 画质档位：low 低 / mid 中 / high 高（自适应，上限全开）/ max 最高全开不自动降
-  qualityMode: 'low' | 'mid' | 'high' | 'max' = 'max';
+  qualityMode: 'low' | 'mid' | 'high' | 'max' = 'high';
+  private isNativeApp = (() => {
+    try {
+      const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
+      return !!cap?.isNativePlatform?.() || window.location.protocol === 'capacitor:';
+    } catch { return false; }
+  })();
+  /** 像素比上限：原生壳克制（横屏1.5/竖屏1.25）防 WKWebView 内存爆闪退；网页横2/竖1.5 */
+  private prMaxCap() {
+    const portrait = window.innerWidth < window.innerHeight;
+    return Math.min(window.devicePixelRatio || 1,
+      this.isNativeApp ? (portrait ? 1.25 : 1.5) : (portrait ? 1.5 : 2));
+  }
   /** 帧率上限（30/60/90/120，默认 120）：rAF 跟随高刷屏，低于刷新率时按上限节流 */
   fpsCap = 120;
   private lastFrameT = 0;
   setQualityMode(mode: 'low' | 'mid' | 'high' | 'max') {
     this.qualityMode = mode;
-    this.qualityStage = mode === 'max' || mode === 'high' ? 0 : mode === 'mid' ? 2 : 4;
-    const portrait = window.innerWidth < window.innerHeight;
-    const maxCap = Math.min(window.devicePixelRatio || 1, portrait ? 1.5 : 2);
-    this.applyQuality(maxCap);
+    this.qualityStage = mode === 'max' ? 0 : mode === 'high' ? (this.isNativeApp ? 1 : 0) : mode === 'mid' ? 2 : 4;
+    this.applyQuality(this.prMaxCap());
   }
   setFpsCap(cap: number) {
     this.fpsCap = [30, 60, 90, 120].includes(cap) ? cap : 120;
@@ -368,7 +378,7 @@ export class Game {
     // 清晰度：像素比上限 2.0 起步（Ma：不要太糊），帧率低自动降档保流畅。
     // 竖屏（iPhone）上限 1.5：竖屏像素总量大，2.0 易触发 WebGL 上下文丢失整屏黑。
     const cw0 = Math.max(1, container.clientWidth), ch0 = Math.max(1, container.clientHeight);
-    this.pixelRatioCap = Math.min(window.devicePixelRatio || 1, cw0 < ch0 ? 1.5 : 2);
+    this.pixelRatioCap = this.prMaxCap();
     this.renderer.setPixelRatio(this.pixelRatioCap);
     this.renderer.setSize(cw0, ch0);
     this.renderer.domElement.style.width = '100%';
@@ -546,7 +556,7 @@ export class Game {
       this.renderer.getDrawingBufferSize(size);
       this.postRT = new THREE.WebGLRenderTarget(Math.max(2, size.x), Math.max(2, size.y), {
         type: THREE.HalfFloatType,
-        samples: 4, // MSAA 抗锯齿（RT 渲染不走 canvas 默认 AA）
+        samples: this.isNativeApp ? 2 : 4, // MSAA；原生壳降档省内存防闪退
         depthBuffer: true,
         generateMipmaps: false,
         minFilter: THREE.LinearFilter,
@@ -658,7 +668,7 @@ export class Game {
     const h = Math.max(1, parent.clientHeight || window.innerHeight);
     this.applyViewportFov(w, h);
     // 竖屏像素比上限 1.5 防 iOS 上下文丢失；横屏恢复 2.0 上限内当前档
-    const cap = Math.min(window.devicePixelRatio || 1, w < h ? 1.5 : 2);
+    const cap = this.prMaxCap();
     this.renderer.setSize(w, h);
     this.applyQuality(cap);
     this.renderer.domElement.style.width = '100%';
@@ -4535,16 +4545,16 @@ export class Game {
     const rawDt = this.clock.getDelta();
     const dt = Math.min(0.05, rawDt);
     const t = this.clock.elapsedTime;
-    // 自适应画质（仅高档）：90 帧平均帧时 >20ms 降一档，<10ms 逐档升回。
-    // 最高档纹理/阴影/后期全开不自动降；帧率上限 120，rAF 跟随高刷屏不锁 60。
-    if (this.qualityMode === 'high' && this.phase === 'playing' && rawDt > 0 && rawDt < 0.25) {
+    // 自适应画质：高档 90 帧平均 >20ms 降档、<10ms 升回（含主页阶段，主页也渲染3D场景）。
+    // 最高档带内存保护：平均帧时 >34ms（约<30fps）强制降档防 WKWebView 被系统杀闪退，不升回。
+    if ((this.qualityMode === 'high' || this.qualityMode === 'max') && rawDt > 0 && rawDt < 0.25) {
       this.frameMsAcc += rawDt * 1000;
-      if (++this.frameCount >= 90) {
+      if (++this.frameCount >= 60) {
         const avg = this.frameMsAcc / this.frameCount;
-        const portrait = window.innerWidth < window.innerHeight;
-        const maxCap = Math.min(window.devicePixelRatio || 1, portrait ? 1.5 : 2);
+        const maxCap = this.prMaxCap();
         let stage = this.qualityStage;
-        if (avg > 20 && stage < 6) stage++;
+        if (this.qualityMode === 'max') { if (avg > 34 && stage < 6) stage++; }
+        else if (avg > 20 && stage < 6) stage++;
         else if (avg < 10 && stage > 0) stage--;
         if (stage !== this.qualityStage) {
           this.qualityStage = stage;

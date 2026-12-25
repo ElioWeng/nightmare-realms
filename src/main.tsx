@@ -13,7 +13,14 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
 const viteEnv = (import.meta as unknown as {
   env?: { PROD?: boolean; BASE_URL?: string };
 }).env;
-if (viteEnv?.PROD && 'serviceWorker' in navigator) {
+const isNativeShell = (() => {
+  try {
+    const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
+    return !!cap?.isNativePlatform?.() || window.location.protocol === 'capacitor:' || window.location.protocol === 'file:';
+  } catch { return false; }
+})();
+// 原生壳禁用 SW：capacitor:// 下 SW 拦截/缓存旧壳资源是双端启动异常嫌疑之一
+if (viteEnv?.PROD && !isNativeShell && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     const base = viteEnv.BASE_URL || './';
     navigator.serviceWorker

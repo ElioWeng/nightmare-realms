@@ -342,8 +342,8 @@ window.__bot = (g) => {
     return done();
   };
   // 躲柜等她离开（净化/警报后她冲中轴，玩家标准打法）
-  const hideWait = () => {
-    if (!g.ghostActive() || ghostDist() > 16) return;
+  const hideWait = (force = false) => {
+    if (!g.ghostActive() || (!force && ghostDist() > 16)) return;
     const ws = g.castle.wardrobes.slice().sort((a, b) =>
       Math.hypot(a.front.x - g.player.x, a.front.z - g.player.z)
       - Math.hypot(b.front.x - g.player.x, b.front.z - g.player.z));
@@ -469,9 +469,10 @@ const HOSPITAL = `
   go('toolbox'); mark('工具箱', g.hospQ.toolbox);
   go('battery'); mark('备用电池', g.hospQ.battery);
   go('generator'); mark('发电机拉闸厉鬼苏醒', g.hospQ.power && g.ghostActive());
+  bot.hideWait(true);
   go('badge'); mark('院长工牌', g.hospQ.badge);
   go('chip'); mark('ICU芯片', g.hospQ.chip);
-  bot.hideWait();
+  bot.hideWait(true);
   go('console'); mark('护士站疏散程序', g.hospQ.console_);
   const gate = pt('hospGate');
   bot.walkTo(gate.x, 0, gate.z - 1.2, 'hospGate');

@@ -632,7 +632,7 @@ export class Game {
     const prSteps = stage <= 1 ? 0 : stage === 2 || stage === 3 ? 1 : stage - 2;
     this.pixelRatioCap = Math.max(1.0, Math.min(maxCap, maxCap - prSteps * 0.25));
     this.renderer.setPixelRatio(this.pixelRatioCap);
-    const shadowSize = stage >= 3 ? 512 : 1024;
+    const shadowSize = stage >= 3 || this.isNativeApp ? 512 : 1024;
     if (this.flashlight && this.flashlight.shadow.mapSize.x !== shadowSize) {
       this.flashlight.shadow.mapSize.set(shadowSize, shadowSize);
       if (this.flashlight.shadow.map) {

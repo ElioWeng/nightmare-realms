@@ -632,8 +632,8 @@ export function buildSchool(b: Builder): CastleData {
           s.x1 - w / 4, y + hB + 0.012, zB - s.run / ST.steps / 2 + 0.05, { tag: 'stairbody' });
       }
       // 斜底板（踏步下方薄板，净高充足不挡镜头）
-      for (const [sx, sy, rot] of [[s.x0 + w / 4, y + 1 - 0.28, Math.atan2(2, s.run)], [s.x1 - w / 4, y + 3 - 0.28, -Math.atan2(2, s.run)]] as const) {
-        const sof = new THREE.Mesh(new THREE.BoxGeometry(w / 2 - 0.7, 0.12, Math.hypot(s.run, 2)), stairConc);
+      for (const [sx, sy, rot] of [[s.x0 + w / 4, y + 1 - 0.16, Math.atan2(2, s.run)], [s.x1 - w / 4, y + 3 - 0.16, -Math.atan2(2, s.run)]] as const) {
+        const sof = new THREE.Mesh(new THREE.BoxGeometry(w / 2 - 1.1, 0.08, Math.hypot(s.run, 2)), stairConc);
         sof.position.set(sx, sy, s.entryZ - s.land - s.run / 2);
         sof.rotation.x = rot;
         b.group.add(sof);
@@ -641,7 +641,6 @@ export function buildSchool(b: Builder): CastleData {
       // 折返平台（+下方支撑梁，不悬空）
       const pz = s.entryZ - s.land - s.run - s.land / 2;
       b.box(w - 0.6, 0.3, s.land + 0.1, [stairConc, stairConc, stairConcTop, stairConc, stairConc, stairConc], mid, y + 1.85, pz, { tag: 'stairbody' });
-      b.box(w - 0.6, 0.42, 0.24, stairConc, mid, y + 1.5, pz + s.land / 2 - 0.1, { tag: 'stairbody' });
       // 井道扶手：两跑各一根细斜杆贴合踏步坡度 + 竖杆
       // （旧版是一块 0.95m 高的实心斜板横在井道中央，镜头直接钻进去——Ma 录屏）
       const slope = Math.atan2(2, s.run);

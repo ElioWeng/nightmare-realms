@@ -106,7 +106,7 @@ try {
     const pz = g.castle.puzzle;
     const d = g.castle.roomDoors[pz.doorIdByCode['102']];
     g.player.set(d.x + d.nx * 1.6, 0, d.z + d.nz * 1.6);
-    g.yaw = Math.atan2(d.nx, d.nz) + Math.PI; g.pitch = -0.08; g.ghosts[0].waitTimer = 99999; g.ghosts[0].pos.set(0,-60,0);
+    g.yaw = Math.atan2(d.nx, d.nz); g.pitch = -0.08; g.ghosts[0].waitTimer = 99999; g.ghosts[0].pos.set(0,-60,0);
     
   });
   await sleep(900);
@@ -116,7 +116,7 @@ try {
     const pz = g.castle.puzzle;
     const d = g.castle.roomDoors[pz.doorIdByCode['102']];
     g.player.set(d.x + d.nx * 3.4, 0, d.z + d.nz * 3.4);
-    g.yaw = Math.atan2(d.nx, d.nz) + Math.PI; g.pitch = -0.05; const gh=g.ghosts[0]; gh.waitTimer=99999; gh.pos.set(d.x + d.nx*0.8 - d.nz*1.6, 0, d.z + d.nz*0.8 + d.nx*1.6); gh.yaw = Math.atan2(-d.nx, -d.nz);
+    g.yaw = Math.atan2(d.nx, d.nz); g.pitch = -0.05; const gh=g.ghosts[0]; gh.waitTimer=99999; gh.pos.set(d.x + d.nx*0.8 - d.nz*1.6, 0, d.z + d.nz*0.8 + d.nx*1.6); gh.yaw = Math.atan2(-d.nx, -d.nz);
   });
   await sleep(900);
   await page.screenshot({ path: `${OUT}/ghost-outside-door.png` });

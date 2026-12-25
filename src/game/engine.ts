@@ -1035,11 +1035,14 @@ export class Game {
     this.setPhase('playing');
     const th = this.theme;
     const ghostTxt = `${this.ghosts.length} 只女鬼正在${MAPS[this.mapId].name}里飘荡`;
+    const questTxt = this.mapId === 'castle'
+      ? '仪式献祭驱魔：去宴会大厅祭坛读石碑，辨认四件真遗物，逐件搬回祭坛点火净化，封印解除后冲外庭中央铁门'
+      : '电力恢复与急救撤离：先去 1F 导诊台看疏散指引，恢复电力、取院长工牌与主控芯片，启动疏散程序后冲后院救护车铁门';
     this.showMessage(this.mapId === 'school'
       ? `南校门封死了。按线索一节节解锁：先去 108 门卫室读值班记录——${ghostTxt}，解谜时她不会停`
       : this.netRole === 'solo'
-      ? `找到散落在三层楼的 10 ${th.itemUnit}${th.itemName}，回到 1F ${th.doorName}逃出去——${ghostTxt}`
-      : `合作逃生：集齐 10 ${th.itemUnit}${th.itemName}，任意一人开${th.doorName}全队胜利；${ghostTxt}，被抓倒地等队友长按复活，全员倒地才结束`);
+      ? `${questTxt}——${ghostTxt}`
+      : `合作逃生：${questTxt}；${ghostTxt}，被抓倒地等队友长按复活，全员倒地才结束`);
   }
 
   /** 回主菜单（联机房主断开/退出房间时） */
@@ -2227,10 +2230,10 @@ export class Game {
       this.audio.lockedDoor();
       const th = this.theme;
       this.showMessage(this.mapId === 'hospital'
-        ? `急诊大门被铁栅栏锁死，刷卡器红灯常亮——还差 ${CASTLE.totalKeys - this.keysCollected} 张门禁卡`
+        ? '急诊大门被铁栅栏锁死——撤离路线在后院：恢复电力、启动疏散程序后冲救护车铁门'
         : this.mapId === 'school'
-          ? `校门铁闸被十把锁锁着，还差 ${CASTLE.totalKeys - this.keysCollected} 把钥匙`
-          : `正门被十把锁锁着，还差 ${CASTLE.totalKeys - this.keysCollected} ${th.itemUnit}${th.itemName}`);
+          ? '校门铁闸被焊死了——只能走侧门去操场中央铁门'
+          : '正门被封印锁死——净化四件真遗物解除封印，再冲外庭中央铁门');
       return false;
     }
     if (this.netRole === 'solo') {
@@ -2440,11 +2443,12 @@ export class Game {
 
   doorLockedFeedback(left: number) {
     this.audio.lockedDoor();
+    void left;
     this.showMessage(this.mapId === 'hospital'
-      ? `急诊大门被铁栅栏锁死，刷卡器红灯常亮——还差 ${left} 张门禁卡`
+      ? '急诊大门被铁栅栏锁死——撤离路线在后院：恢复电力、启动疏散程序后冲救护车铁门'
       : this.mapId === 'school'
-        ? `校门铁闸被十把锁锁着，还差 ${left} 把钥匙`
-        : `正门被十把锁锁着，还差 ${left} 把钥匙`);
+        ? '校门铁闸被焊死了——只能走侧门去操场中央铁门'
+        : '正门被封印锁死——净化四件真遗物解除封印，再冲外庭中央铁门');
   }
 
   // ---------------- 古堡仪式 / 医院撤离 quest ----------------
@@ -3895,10 +3899,10 @@ export class Game {
     }
     else if (this.mapId === 'school') {
       this.prompt = '南校门焊死了——只能走侧门去操场';
-    } else if (this.keysCollected >= CASTLE.totalKeys) {
-      this.prompt = this.mapId === 'hospital' ? '刷卡打开急诊大门，逃出去！' : '用钥匙打开正门，逃出去！';
+    } else if (this.mapId === 'hospital') {
+      this.prompt = '急诊大门锁死——撤离走后院救护车铁门';
     } else {
-      this.prompt = `${th.doorName}（还差 ${CASTLE.totalKeys - this.keysCollected} ${th.itemUnit}${th.itemName}）`;
+      this.prompt = '正门封印锁死——净化四件真遗物后冲外庭中央铁门';
     }
   }
 

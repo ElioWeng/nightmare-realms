@@ -2094,13 +2094,12 @@ export default function App() {
               {school ? (
                 <>你站在午夜废弃学校的中庭升旗台下，南校门焊死了。整栋楼层层上锁，只能<span className="text-indigo-300"> 一节节找线索解锁</span>：值班记录、UV 紫光灯、密码箱、配电房、保险箱，最后冲过操场中央铁门——但 {DIFFICULTY_GHOSTS[difficulty]} 只女鬼正在走廊里飘荡，解谜时她不会停。</>
               ) : hosp ? (
-                <>你被锁在废弃的市立现代综合医院里。集齐散落在各科室的
-                <span className="text-emerald-300"> 10 张门禁卡</span>，回到 1F 急诊大门刷卡逃出去——
+                <>你被锁在停电的废弃医院里。先看导诊台疏散指引，去 B1 恢复电力，取
+                <span className="text-emerald-300"> 院长工牌与主控芯片</span>启动疏散程序，最后冲后院救护车铁门——
                 但 {DIFFICULTY_GHOSTS[difficulty]} 只女鬼正在走廊里飘荡，她听脚步声而来。听见抽泣和心跳，就说明近了。</>
               ) : (
-                <>你站在护城河外的前庭，仰头是三层山字型中世纪古堡。过吊桥从半升铁栅下走进正门，
-                集齐散落在各房间的<span className="text-amber-300"> 10 把钥匙</span>，
-                回到 1F 正门升起铁栅栏逃出去——但 {DIFFICULTY_GHOSTS[difficulty]} 只女鬼正在城堡里飘荡，她听脚步声而来。
+                <>你站在护城河外的前庭，仰头是三层山字型中世纪古堡。读祭坛石碑辨认
+                <span className="text-amber-300"> 四件真遗物</span>，逐件搬回中轴祭坛点火净化，封印解除后冲外庭中央铁门——但 {DIFFICULTY_GHOSTS[difficulty]} 只女鬼正在城堡里飘荡，她听脚步声而来。
                 听见抽泣和心跳，就说明近了。</>
               )}
             </p>

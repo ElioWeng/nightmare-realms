@@ -16,7 +16,7 @@ jobs:
           node-version: 24
       - name: Download release APK
         run: |
-          curl -L -o NightmareRealms.apk https://github.com/ElioWeng/nightmare-realms/releases/download/v1.0.0/NightmareRealms.apk
+          curl -L -o NightmareRealms.apk https://github.com/ElioWeng/nightmare-realms/releases/download/v1.0.1/NightmareRealms.apk
           ls -lh NightmareRealms.apk
       - name: Enable KVM
         run: |

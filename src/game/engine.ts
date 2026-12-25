@@ -4975,7 +4975,8 @@ export class Game {
     const pouncing = g.state === 'chase' && visibleTarget && !visibleTarget.hidden
       && visibleDist < 2.2;
     const scaleMul = (this.mapId === 'castle'
-        ? 1.1 + this.castleQ.purified.length * 0.08 + (this.castleQ.purified.length >= 4 ? 0.22 : 0)
+        // 实玩验证调平：原 1.1+0.08/件+终局0.22 追击叠扑击过快，低难度净化1件就堵死祭坛
+        ? 1.0 + this.castleQ.purified.length * 0.05 + (this.castleQ.purified.length >= 4 ? 0.15 : 0)
         : this.mapId === 'hospital' && this.hospQ.console_ ? 1.22 : 1)
       * (this.mapId === 'school' && this.puzzle.sideOpen && !this.puzzle.gateOpen ? 1.22 : 1);
     const speed = (g.state === 'chase'

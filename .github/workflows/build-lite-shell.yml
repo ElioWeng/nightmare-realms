@@ -1,0 +1,94 @@
+name: Build Lite WebView Shell (ALink)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release tag to upload to (empty = artifact only)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Install Android SDK 34
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0"
+      - run: npm ci
+      - name: Build lite single-file web
+        run: npm run build:lite
+      - name: Stage web assets into shell + standalone HTML
+        run: |
+          mkdir -p android-lite/app/src/main/assets/www
+          cp -r dist/* android-lite/app/src/main/assets/www/
+          cp dist/index.html NightmareRealms.html
+          ls -lh NightmareRealms.html android-lite/app/src/main/assets/www/index.html
+      - name: Build hw + sw shell APKs
+        working-directory: android-lite
+        run: ./gradlew assembleHwDebug assembleSwDebug --console=plain
+      - name: Collect APKs
+        run: |
+          cp android-lite/app/build/outputs/apk/hw/debug/app-hw-debug.apk NightmareRealms-shell.apk
+          cp android-lite/app/build/outputs/apk/sw/debug/app-sw-debug.apk NightmareRealms-shell-sw.apk
+          ls -lh NightmareRealms-shell*.apk NightmareRealms.html
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NightmareRealms-lite-shell
+          path: |
+            NightmareRealms-shell.apk
+            NightmareRealms-shell-sw.apk
+            NightmareRealms.html
+      - name: Upload to Release
+        if: inputs.release_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "${{ inputs.release_tag }}" \
+            NightmareRealms-shell.apk NightmareRealms-shell-sw.apk NightmareRealms.html \
+            --clobber
+
+  emulator-api24:
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: NightmareRealms-lite-shell
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Install shell on API 24 and screenshot
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 24
+          target: google_apis
+          arch: x86_64
+          script: |
+            adb install -r NightmareRealms-shell.apk
+            adb shell monkey -p com.elioweng.nightmarerealmslite -c android.intent.category.LAUNCHER 1
+            sleep 35
+            adb exec-out screencap -p > shell-api24.png
+            adb shell dumpsys activity activities | grep -i -A2 nightmarerealmslite | head -20
+            adb logcat -d | grep -iE 'chromium|webview|nightmare' | tail -30 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shell-api24-shot
+          path: shell-api24.png

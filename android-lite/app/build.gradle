@@ -1,0 +1,60 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.elioweng.nightmarerealmslite'
+    // compileSdk 用 CI 上现成的 34；targetSdk 压到 28（老虚拟安卓兼容优先，
+    // 避开高 target 的明文流量/存储/前台服务等限制），minSdk 21。
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'com.elioweng.nightmarerealmslite'
+        minSdk 21
+        targetSdk 28
+        versionCode 103
+        versionName '1.0.3-lite'
+        // ALink 是 arm64 虚拟层：只打 arm64-v8a，减少转译变量
+        ndk {
+            abiFilters 'arm64-v8a'
+        }
+    }
+
+    // 硬件加速两档：hw=默认开（WebGL 需要）；sw=软件渲染兜底
+    // （个别虚拟层 GPU 转译白屏时换 sw 版试）。通过 BuildConfig 注入。
+    flavorDimensions 'accel'
+    productFlavors {
+        hw {
+            dimension 'accel'
+            buildConfigField 'boolean', 'HW_ACCEL', 'true'
+        }
+        sw {
+            dimension 'accel'
+            applicationIdSuffix '.sw'
+            versionNameSuffix '-sw'
+            buildConfigField 'boolean', 'HW_ACCEL', 'false'
+        }
+    }
+
+    buildTypes {
+        debug {
+            minifyEnabled false
+        }
+        release {
+            minifyEnabled false
+        }
+    }
+    buildFeatures {
+        buildConfig true
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+    // assets/www 由 CI 在构建前从 lite 单文件构建产物拷入
+    sourceSets {
+        main {
+            assets.srcDirs = ['src/main/assets']
+        }
+    }
+}

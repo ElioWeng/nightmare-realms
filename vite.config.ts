@@ -40,10 +40,17 @@ function inlineSingleFile(): Plugin {
 }
 
 export default defineConfig(({ mode }) => {
-  const lite = mode === 'lite';
+  const lite = mode === 'lite' || mode === 'webgl1';
+  const webgl1 = mode === 'webgl1'; // three 0.162 降版：WebGL1 兼容（ALink 若无 WebGL2）
   return {
     plugins: [react(), ...(lite ? [inlineSingleFile()] : [])],
     base: './',
+    ...(webgl1
+      ? { resolve: { alias: [
+          { find: /^three\/examples\/(.*)$/, replacement: 'three-webgl1/examples/$1' },
+          { find: /^three$/, replacement: 'three-webgl1' },
+        ] } }
+      : {}),
     build: {
       target: lite ? 'es2017' : 'es2020',
       chunkSizeWarningLimit: 1600,

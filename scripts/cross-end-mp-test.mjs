@@ -33,7 +33,7 @@ try {
     await sleep(500);
   }
   const browser = await chromium.launch({
-    executablePath: process.env.HOME + '/.cache/ms-playwright/chromium-1254/chrome-linux64/chrome',
+    executablePath: process.env.CHROME_PATH || process.env.HOME + '/.cache/ms-playwright/chromium-1254/chrome-linux64/chrome',
     args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--no-sandbox'],
   });
 

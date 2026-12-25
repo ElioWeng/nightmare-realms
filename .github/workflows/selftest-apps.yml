@@ -89,3 +89,20 @@ jobs:
         with:
           name: ios-selftest-shots
           path: ios-launch.png
+
+  cross-end:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Install headless Chromium
+        run: |
+          npx -y playwright@1.57.0 install --with-deps chromium
+          echo "CHROME_PATH=$(find ~/.cache/ms-playwright -name chrome -type f | head -1)" >> "$GITHUB_ENV"
+      - name: iOS shell sim host + Android web guest via online signaling
+        run: timeout 600 node scripts/cross-end-mp-test.mjs

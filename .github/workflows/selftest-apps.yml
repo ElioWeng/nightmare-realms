@@ -40,7 +40,7 @@ jobs:
             adb shell monkey -p com.elioweng.nightmarerealms -c android.intent.category.LAUNCHER 1
             sleep 25
             adb exec-out screencap -p > android-launch.png
-            PID=$(adb shell pidof com.elioweng.nightmarerealms | tr -d '\r')
+            PID=$(adb shell ps -A | grep nightmarerealms | awk '{print $2}' | head -1 | tr -d '\r')
             echo "app pid $PID"
             adb forward tcp:9222 localabstract:webview_devtools_remote_$PID
             node scripts/cdp-create-room.mjs
@@ -138,7 +138,7 @@ jobs:
             adb shell monkey -p com.elioweng.nightmarerealms -c android.intent.category.LAUNCHER 1
             sleep 30
             adb exec-out screencap -p > android-lite-api26.png
-            PID=$(adb shell pidof com.elioweng.nightmarerealms | tr -d '\r')
+            PID=$(adb shell ps -A | grep nightmarerealms | awk '{print $2}' | head -1 | tr -d '\r')
             echo "lite api26 pid $PID"
             test -n "$PID"
       - uses: actions/upload-artifact@v4

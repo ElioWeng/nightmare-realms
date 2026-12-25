@@ -32,7 +32,12 @@ try {
       ['拿UV后', { duty: true, uv: true }],
       ['拿保险丝后', { duty: true, uv: true, diary: true, uvSeen: true, fuse: true }],
       ['合闸后', { duty: true, uv: true, diary: true, uvSeen: true, fuse: true, power: true }],
-      ['拿卡后', { duty: true, uv: true, diary: true, uvSeen: true, fuse: true, power: true, record: true, tape: true, card: true }],
+      ['拿卡后', { duty: true, uv: true, diary: true, uvSeen: true, fuse: true, power: true, medical: true, safe204: true }],
+      ['拿撬棍后', { duty: true, uv: true, diary: true, uvSeen: true, fuse: true, power: true, medical: true, safe204: true, chemSeen: true, chemOpen: true, chem: true }],
+      ['撬402后', { duty: true, uv: true, diary: true, uvSeen: true, fuse: true, power: true, medical: true, safe204: true, chemSeen: true, chemOpen: true, chem: true, pry: true }],
+      ['录音后', { duty: true, uv: true, diary: true, uvSeen: true, fuse: true, power: true, medical: true, safe204: true, chemSeen: true, chemOpen: true, chem: true, pry: true, broadcast: true }],
+      ['501解锁后', { duty: true, uv: true, diary: true, uvSeen: true, fuse: true, power: true, medical: true, safe204: true, chemSeen: true, chemOpen: true, chem: true, pry: true, broadcast: true, principal: true }],
+      ['拿暗格后', { duty: true, uv: true, diary: true, uvSeen: true, fuse: true, power: true, medical: true, safe204: true, chemSeen: true, chemOpen: true, chem: true, pry: true, broadcast: true, principal: true, tape: true }],
     ];
     const out = { total: g.castle.roomDoors.length, stages: [], spawnRoom: g.getDebugState().ghostSpawns };
     for (const [name, flags] of stages) {
@@ -52,7 +57,7 @@ try {
       out.stages.push({ name, locked, badVisual, badOpen, badUnlocked });
     }
     // 初始锁门清单（房号）
-    g.applyPuzzleSync({ ...g.puzzle, duty: false, uv: false, fuse: false, power: false, tape: false, card: false });
+    g.applyPuzzleSync({ ...g.puzzle, duty: false, uv: false, diary: false, uvSeen: false, fuse: false, power: false, medical: false, safe204: false, chemSeen: false, chemOpen: false, chem: false, pry: false, broadcast: false, principal: false, tape: false, sideOpen: false, gateCodeOk: false, gateOpen: false, gateProgress: 0 });
     out.lockedCodesInit = Object.entries(pz.doorIdByCode)
       .filter(([, id]) => g.doorLocked(id)).map(([c]) => c);
     out.lockedStairInit = pz.stairDoorIds.filter((sd) => g.doorLocked(sd.id)).length;

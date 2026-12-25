@@ -125,6 +125,8 @@ function makeMats(b: Builder): HospMats {
 
 // ---------- 高清导视/科室牌/叫号屏 Canvas 纹理（512×192） ----------
 const signCache = new Map<string, THREE.MeshBasicMaterial>();
+/** 切图后清导视牌缓存（材质/纹理已随地图 dispose，避免缓存持有旧资源） */
+export function clearHospitalSignCache() { signCache.clear(); }
 function signMat(text: string, sub: string, tone: 'teal' | 'dark' | 'red' | 'amber' = 'teal'): THREE.MeshBasicMaterial {
   const key = `${text}|${sub}|${tone}`;
   const hit = signCache.get(key);

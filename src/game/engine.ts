@@ -4,6 +4,7 @@ import {
   buildMap, groundHeightAt, hasLineOfSight, syncRoomDoorCollider,
   type CastleData, type GhostSpawnCandidate, type KeySpot, type MapRoom, type Wardrobe, castleFloorH } from './castle';
 import { clearRepeatMatCache } from './textures';
+import { clearHospitalSignCache } from './hospital';
 import { buildMonster, loadExternalModels, type MonsterRig } from './monster';
 import { HorrorAudio } from './audio';
 import {
@@ -344,6 +345,14 @@ export class Game {
   private flashTarget = new THREE.Object3D();
   private candleLights: THREE.PointLight[] = [];
   private candleTimer = 0;
+  private candleSorted: CastleData['candles'] = []; // 复用排序数组，长时运行少分配
+  private tmpRight = new THREE.Vector3();
+  private tmpFwd = new THREE.Vector3();
+  private tmpLightningSky = new THREE.Color(0x9db4cc);
+  private tmpLightningGlass = new THREE.Color(0xf4f9ff);
+  private hudJournalKey = '';
+  private doorCodeCache: { pz: unknown; byDoor: Map<number, string>; stair: Map<number, number> } | null = null;
+  private hudJournal: JournalEntry[] = [];
   private candleDim = 0; // 随机事件：烛火齐灭一瞬的剩余时间
 
   // 楼层可见性剔除 / 随机环境事件
@@ -771,35 +780,40 @@ export class Game {
    * 怪物/队友模型不在地图组内，不受影响；repeat 材质缓存一并清空。
    * 返回切换后 renderer.info 计数（渲染一帧后由 getDebugState 读取更准）。
    */
-  setMap(mapId: MapId) {
-    if (mapId === this.mapId && this.castle.mapId === mapId) return;
-    this.hiddenIn = null;
-    this.clearHideLocks();
-    this.restoreWardrobeFront();
-    this.readingNote = null;
-    // 释放旧地图资源（去重后逐个 dispose）
+  /** 释放一个 Object3D 子树全部几何/材质/纹理（去重，防长时切图/重开泄漏） */
+  private disposeObject(root: THREE.Object3D) {
     const geos = new Set<THREE.BufferGeometry>();
     const mats = new Set<THREE.Material>();
     const texs = new Set<THREE.Texture>();
-    this.castle.group.traverse((o) => {
+    root.traverse((o) => {
       const mesh = o as THREE.Mesh;
       if (mesh.geometry) geos.add(mesh.geometry);
       const ms = Array.isArray(mesh.material) ? mesh.material : mesh.material ? [mesh.material] : [];
       for (const m of ms) {
         mats.add(m);
         const sm = m as THREE.MeshStandardMaterial;
-        for (const t of [sm.map, sm.normalMap, sm.roughnessMap, sm.emissiveMap]) {
-          if (t) texs.add(t);
-        }
+        for (const t of [sm.map, sm.normalMap, sm.roughnessMap, sm.emissiveMap]) if (t) texs.add(t);
         const sp = m as THREE.SpriteMaterial;
         if (sp.map) texs.add(sp.map);
       }
     });
-    this.scene.remove(this.castle.group);
+    root.parent?.remove(root);
     for (const g of geos) g.dispose();
     for (const t of texs) t.dispose();
     for (const m of mats) m.dispose();
+  }
+
+  setMap(mapId: MapId) {
+    if (mapId === this.mapId && this.castle.mapId === mapId) return;
+    this.hiddenIn = null;
+    this.clearHideLocks();
+    this.restoreWardrobeFront();
+    this.readingNote = null;
+    this.disposeObject(this.castle.group);
     clearRepeatMatCache();
+    clearHospitalSignCache();
+    this.candleSorted = [];
+    this.hudJournalKey = '';
     // 重建新地图并复位剔除/画像/世界状态
     this.mapId = mapId;
     this.castle = buildMap(mapId);
@@ -809,7 +823,7 @@ export class Game {
     this.portraits = [];
     this.setupCulling();
     // 倒地信标造型随地图（提灯/红光手电）：清掉旧的按新图重建
-    for (const b of this.beacons.values()) this.scene.remove(b.group);
+    for (const b of this.beacons.values()) this.disposeObject(b.group);
     this.beacons.clear();
     this.syncBeacons();
     this.applyTheme();
@@ -819,8 +833,11 @@ export class Game {
 
   private applyTheme() {
     const th = this.theme;
-    this.scene.background = new THREE.Color(th.fogColor);
-    this.scene.fog = new THREE.FogExp2(th.fogColor, th.fogDensity);
+    (this.scene.background as THREE.Color).setHex(th.fogColor);
+    if (this.scene.fog) {
+      (this.scene.fog as THREE.FogExp2).color.setHex(th.fogColor);
+      (this.scene.fog as THREE.FogExp2).density = th.fogDensity;
+    } else this.scene.fog = new THREE.FogExp2(th.fogColor, th.fogDensity);
     this.hemi.color.setHex(th.hemiSky);
     this.hemi.groundColor.setHex(th.hemiGround);
     this.hemi.intensity = th.hemiIntensity;
@@ -1048,7 +1065,7 @@ export class Game {
   setNetRole(role: NetRole) {
     this.netRole = role;
     if (role === 'solo') {
-      for (const r of this.remotes.values()) this.scene.remove(r.group);
+      for (const r of this.remotes.values()) this.disposeObject(r.group);
       this.remotes.clear();
       for (const g of this.ghosts) g.netTarget = null;
       this.selfId = 'host';
@@ -1106,7 +1123,7 @@ export class Game {
     const keep = new Set(infos.map((i) => i.id));
     for (const [id, r] of this.remotes) {
       if (!keep.has(id)) {
-        this.scene.remove(r.group);
+        this.disposeObject(r.group);
         this.remotes.delete(id);
       }
     }
@@ -1531,13 +1548,7 @@ export class Game {
   private syncBeacons() {
     for (const [id, b] of this.beacons) {
       if (!this.downed.has(id)) {
-        this.scene.remove(b.group);
-        b.group.traverse((o) => {
-          const mesh = o as THREE.Mesh;
-          mesh.geometry?.dispose();
-          const m = mesh.material as THREE.Material | undefined;
-          m?.dispose();
-        });
+        this.disposeObject(b.group); // 含 Sprite 纹理，旧版漏释放
         this.beacons.delete(id);
       }
     }
@@ -1911,6 +1922,8 @@ export class Game {
         textures: this.renderer.info.memory.textures,
         calls: this.renderer.info.render.calls,
         triangles: this.renderer.info.render.triangles,
+        programs: this.renderer.info.programs?.length ?? 0,
+        qualityStage: this.qualityStage,
       },
       downed: [...this.downed.values()].map((d) => ({
         id: d.id, name: d.name, pos: [d.pos.x, d.pos.y, d.pos.z],
@@ -2109,9 +2122,9 @@ export class Game {
       if (st.anim !== target) {
         st.anim = clamp(st.anim + Math.sign(target - st.anim) * dt * 1.9, 0, 1);
         syncRoomDoorCollider(door, st.anim);
-      }
-      const e = st.anim * st.anim * (3 - 2 * st.anim);
-      door.pivot.rotation.y = (door.pivot.userData.baseRy as number) + door.swing * e * 1.85;
+        const e = st.anim * st.anim * (3 - 2 * st.anim);
+        door.pivot.rotation.y = (door.pivot.userData.baseRy as number) + door.swing * e * 1.85;
+      } // 已停稳的门不每帧写 rotation（65扇×长时=矩阵更新浪费）
     }
     // 女鬼推门：巡逻/追击贴近关着的门自动推开（不卡门）；客人端由房主同步
     if (this.netRole !== 'guest' && this.phase === 'playing') {
@@ -2120,7 +2133,8 @@ export class Game {
           const st = this.roomDoorState.get(door.id);
           if (!st || st.open || this.doorLocked(door.id)) continue;
           if (Math.abs(g.pos.y - door.floor * this.floorH) > 1.6) continue;
-          if (Math.hypot(g.pos.x - door.x, g.pos.z - door.z) < 1.75) {
+          const gdx = g.pos.x - door.x, gdz = g.pos.z - door.z;
+          if (gdx * gdx + gdz * gdz < 3.0625) {
             this.applyRoomDoorState(door.id, true);
             if (this.netRole === 'host') this.cb.onNetRoomDoor?.(door.id, true);
           }
@@ -2445,7 +2459,7 @@ export class Game {
 
   /** quest 道具模型（祭坛/遗物/医院道具，冷灰锈铁，无暖黄） */
   private buildQuestProps() {
-    for (const g of this.questPropGroups.values()) this.castle.group.remove(g);
+    for (const g of this.questPropGroups.values()) this.disposeObject(g); // 每局重建道具，旧版只移除不释放=重开泄漏
     this.questPropGroups.clear();
     this.altarFlames = [];
     if (this.mapId === 'school') return;
@@ -2778,27 +2792,33 @@ export class Game {
     if (this.mapId !== 'school' || !this.castle.puzzle) return false;
     const pz = this.castle.puzzle;
     const f = this.puzzle;
-    for (const [code, doorId] of Object.entries(pz.doorIdByCode)) {
-      if (doorId !== id) continue;
-      if (code === '108') return false; // 门卫室初始开放
+    // 反查表缓存：女鬼推门每帧逐门判定，旧版每门 Object.entries 分配数组=GC抖动
+    if (!this.doorCodeCache || this.doorCodeCache.pz !== pz) {
+      const byDoor = new Map<number, string>();
+      for (const code in pz.doorIdByCode) byDoor.set(pz.doorIdByCode[code], code);
+      const stair = new Map<number, number>();
+      for (const sd of pz.stairDoorIds) stair.set(sd.id, sd.floor);
+      this.doorCodeCache = { pz, byDoor, stair };
+    }
+    const code = this.doorCodeCache.byDoor.get(id);
+    if (code !== undefined) {
       if (code === '101') return !f.duty;
       if (code === '102') return !f.uv;
       if (code === '104') return !f.fuse;
       if (code === '204' || code === '207') return !f.power;
-      if (code === '305') return !f.safe204; // 刷 3F 门禁卡
-      if (code === '402') return !f.pry; // 撬棍破门后解锁
-      if (code === '501') return !f.principal; // 输 5F 锁具密码
-      return false; // 无关教室/功能室不上锁，可正常开关探索（无关键道具）
+      if (code === '305') return !f.safe204;
+      if (code === '402') return !f.pry;
+      if (code === '501') return !f.principal;
+      return false; // 108/无关教室不上锁
     }
-    for (const sd of pz.stairDoorIds) {
-      if (sd.id === id) {
-        if (sd.floor <= 1) return !f.power; // 合闸解锁 2F
-        if (sd.floor === 2) return !f.safe204; // 门禁卡解锁 3F
-        if (sd.floor === 3) return !f.chem; // 4F 钥匙解锁 4F
-        return !f.broadcast; // 录音日志后解锁 5F
-      }
+    const sf = this.doorCodeCache.stair.get(id);
+    if (sf !== undefined) {
+      if (sf <= 1) return !f.power;
+      if (sf === 2) return !f.safe204;
+      if (sf === 3) return !f.chem;
+      return !f.broadcast;
     }
-    return false; // 厕所等其余门不上锁
+    return false;
   }
 
   private doorLockReason(id: number): string {
@@ -3125,6 +3145,11 @@ export class Game {
       case 'code:lock501':
         if (!f.principal && code === this.codes.lock5) {
           f.principal = true; changed = true;
+          const door501 = this.castle.puzzle?.doorIdByCode['501'];
+          if (door501 !== undefined) {
+            this.applyRoomDoorState(door501, true); // 解锁即开门,别让玩家对着已解锁门再猜交互
+            if (this.netRole === 'host') this.cb.onNetRoomDoor?.(door501, true);
+          }
           this.showMessage('501 校长室解锁——暗格在里面');
         } else if (!f.principal) {
           this.audio.lockedDoor();
@@ -3210,6 +3235,14 @@ export class Game {
     }
     if (flags.power && !prev.power) this.showMessage('合闸了！应急灯亮，2F 门禁解锁');
     if (flags.gateOpen && !prev.gateOpen) this.showMessage('操场中央铁门开了——冲出去！');
+    if (flags.principal && !prev.principal) {
+      const d501 = this.castle.puzzle?.doorIdByCode['501'];
+      if (d501 !== undefined) this.applyRoomDoorState(d501, true);
+    }
+    if (flags.pry && !prev.pry) {
+      const d402 = this.castle.puzzle?.doorIdByCode['402'];
+      if (d402 !== undefined) this.applyRoomDoorState(d402, true);
+    }
     this.applyPuzzleVisuals();
     this.pushHud();
   }
@@ -3715,12 +3748,13 @@ export class Game {
   private currentInteractable(includeWardrobe: boolean): { kind: 'key' | 'note' | 'wardrobe' | 'door' | 'roomdoor' | 'switch' | 'sideexit' | 'puzzle'; id: number; d: number } | null {
     type Kind = 'key' | 'note' | 'wardrobe' | 'door' | 'roomdoor' | 'switch' | 'sideexit' | 'puzzle';
     let best: { kind: Kind; id: number; d: number } | null = null;
-    const consider = (kind: Kind, id: number, pos: THREE.Vector3, range: number) => {
-      const dx = pos.x - this.player.x, dz = pos.z - this.player.z;
-      const dy = Math.abs(pos.y - this.player.y);
+    const consider = (kind: Kind, id: number, pos: THREE.Vector3, range: number) =>
+      considerXYZ(kind, id, pos.x, pos.y, pos.z, range);
+    // 坐标版：每帧提示扫描 65 扇门+解谜点，旧版每门 new Vector3 造成 GC 抖动
+    const considerXYZ = (kind: Kind, id: number, x: number, y: number, z: number, range: number) => {
+      const dx = x - this.player.x, dz = z - this.player.z;
       const d = Math.hypot(dx, dz);
-      // dy 容差适配家具表面高度（钥匙/纸条平放在桌面上），同时防隔层拾取
-      if (d < range && dy < 2.2 && (!best || d < best.d)) best = { kind, id, d };
+      if (d < range && Math.abs(y - this.player.y) < 2.2 && (!best || d < best.d)) best = { kind, id, d };
     };
     // 躲藏键（includeWardrobe=true）只认衣柜：纸条/钥匙就摆在柜门前时
     // 不能把躲藏判定抢走（古堡 2F 主卧衣柜曾因此躲不进去）
@@ -3742,30 +3776,38 @@ export class Game {
     }
     for (const n of this.castle.notes) if (!n.taken) consider('note', n.id, n.pos, 1.9);
     for (const door of this.castle.roomDoors) {
-      consider('roomdoor', door.id,
-        new THREE.Vector3(door.x, door.floor * this.floorH, door.z), 2.05);
+      considerXYZ('roomdoor', door.id, door.x, door.floor * this.floorH, door.z, 2.05);
     }
     // 解谜点（501锁具/402撬门等贴门点）优先于房门本身
-    const puzzlePts = this.mapId === 'school'
-      ? (this.castle.puzzle?.points ?? []).map((pt) => ({ pos: pt.pos }))
-      : this.questPoints().map((pt) => ({ pos: new THREE.Vector3(pt.x, pt.y, pt.z) }));
-    puzzlePts.forEach((pt, i) => {
-      const d = Math.hypot(pt.pos.x - this.player.x, pt.pos.z - this.player.z);
-      if (d < 2.3 && Math.abs(pt.pos.y - this.player.y) < 2.2
+    const questPts = this.mapId === 'school' ? null : this.questPoints();
+    const puzzleCount = this.mapId === 'school'
+      ? (this.castle.puzzle?.points.length ?? 0) : (questPts?.length ?? 0);
+    for (let i = 0; i < puzzleCount; i++) {
+      if (this.mapId === 'school') {
+        const pid = this.castle.puzzle!.points[i].id;
+        if ((pid === 'lock501' && this.puzzle.principal) || (pid === 'pry402' && this.puzzle.pry)) continue;
+      }
+      const px = this.mapId === 'school' ? this.castle.puzzle!.points[i].pos.x : questPts![i].x;
+      const py = this.mapId === 'school' ? this.castle.puzzle!.points[i].pos.y : questPts![i].y;
+      const pz = this.mapId === 'school' ? this.castle.puzzle!.points[i].pos.z : questPts![i].z;
+      const d = Math.hypot(px - this.player.x, pz - this.player.z);
+      if (d < 2.3 && Math.abs(py - this.player.y) < 2.2
         && best?.kind === 'roomdoor' && d < best.d + 0.5) {
         best = { kind: 'puzzle', id: i, d };
       }
-    });
+    }
     consider('door', 0, this.castle.doorPos, 2.5);
     if (this.mapId === 'school' && this.castle.puzzle) {
       this.castle.puzzle.points.forEach((pt, i) => {
         if (pt.id === 'uvLamp' && this.puzzle.uv) return;
+        if (pt.id === 'lock501' && this.puzzle.principal) return; // 已解锁:交互归还房门开关
+        if (pt.id === 'pry402' && this.puzzle.pry) return;
         consider('puzzle', i, pt.pos, pt.id === 'gate' ? 2.8 : 2.3);
       });
       for (const se of this.castle.sideExits ?? []) consider('sideexit', se.id, se.pos, 2.3);
     } else {
       this.questPoints().forEach((pt, i) => {
-        consider('puzzle', i, new THREE.Vector3(pt.x, pt.y, pt.z), 2.5);
+        considerXYZ('puzzle', i, pt.x, pt.y, pt.z, 2.5);
       });
     }
     return best;
@@ -3860,6 +3902,22 @@ export class Game {
     }
   }
 
+  private cachedJournal(): JournalEntry[] {
+    const key = this.mapId === 'school'
+      ? `s|${JSON.stringify(this.puzzle)}|${this.codes.fuse}|${this.codes.truth}`
+      : this.mapId === 'castle'
+        ? `c|${JSON.stringify(this.castleQ)}|${this.ghostSpawnSeed}`
+        : `h|${JSON.stringify(this.hospQ)}`;
+    if (key !== this.hudJournalKey) {
+      this.hudJournalKey = key;
+      this.hudJournal = this.mapId === 'school'
+        ? journalEntries(this.puzzle, this.codes)
+        : this.mapId === 'castle'
+          ? castleJournal(this.castleQ, this.ghostSpawnSeed) : hospitalJournal(this.hospQ);
+    }
+    return this.hudJournal;
+  }
+
   private pushHud() {
     this.cb.onHud({
       mapId: this.mapId,
@@ -3935,8 +3993,7 @@ export class Game {
       })),
       puzzle: this.mapId !== 'school' ? {
         objective: this.mapId === 'castle' ? castleObjective(this.castleQ) : hospitalObjective(this.hospQ),
-        journal: this.mapId === 'castle'
-          ? castleJournal(this.castleQ, this.ghostSpawnSeed) : hospitalJournal(this.hospQ),
+        journal: this.cachedJournal(),
         hasUv: false,
         uvOn: false,
         items: this.mapId === 'castle'
@@ -3952,7 +4009,7 @@ export class Game {
         enraged: this.mapId === 'castle' ? this.castleQ.purified.length >= 4 : this.hospQ.console_,
       } : {
         objective: puzzleObjective(this.puzzle),
-        journal: journalEntries(this.puzzle, this.codes),
+        journal: this.cachedJournal(),
         hasUv: this.puzzle.uv,
         uvOn: this.uvOn,
         items: [
@@ -5319,13 +5376,16 @@ export class Game {
     this.candleTimer -= dt;
     if (this.candleTimer <= 0) {
       this.candleTimer = 0.3;
-      const sortedAll = [...this.castle.candles]
+      if (this.candleSorted.length !== this.castle.candles.length) {
+        this.candleSorted = [...this.castle.candles];
+      }
+      const sortedAll = this.candleSorted
         .sort((a, b) => a.pos.distanceToSquared(this.camera.position) - b.pos.distanceToSquared(this.camera.position));
       // 贪心挑选且彼此拉开距离，避免 6 盏全挤在吊灯上
       const sorted: typeof sortedAll = [];
       for (const c of sortedAll) {
         if (sorted.length >= this.candleLights.length) break;
-        if (sorted.every((s) => s.pos.distanceTo(c.pos) > 3.2)) sorted.push(c);
+        if (sorted.every((s) => s.pos.distanceToSquared(c.pos) > 10.24)) sorted.push(c);
       }
       for (const c of sortedAll) {
         if (sorted.length >= this.candleLights.length) break;
@@ -5511,7 +5571,7 @@ export class Game {
       this.camera.rotation.z = Math.sin(t * 1.2) * 0.006;
       // 手电跟随观战视角（队友手电亮则亮，死亡点视角熄灭）
       const cy = this.camera.rotation.y, cp = this.camera.rotation.x;
-      const fwd2 = new THREE.Vector3(
+      const fwd2 = this.tmpFwd.set(
         -Math.sin(cy) * Math.cos(cp), Math.sin(cp), -Math.cos(cy) * Math.cos(cp),
       );
       this.flashlight.position.copy(this.camera.position);
@@ -5548,19 +5608,19 @@ export class Game {
     // 手电筒常亮：手持偏移 + 走路晃动，亮度恒定（无闪断/无靠近闪烁）
     const swayX = moving ? Math.sin(this.bobPhase) * 0.05 : Math.sin(t * 1.1) * 0.012;
     const swayY = moving ? Math.abs(Math.cos(this.bobPhase)) * 0.045 : Math.cos(t * 0.9) * 0.01;
-    const right = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
-    const fwd = new THREE.Vector3(
+    const right = this.tmpRight.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+    const fwd = this.tmpFwd.set(
       -Math.sin(this.yaw) * Math.cos(this.pitch),
       Math.sin(this.pitch),
       -Math.cos(this.yaw) * Math.cos(this.pitch),
     );
     this.flashlight.position.copy(this.camera.position)
-      .addScaledVector(right, 0.22)
-      .add(new THREE.Vector3(0, -0.18, 0));
+      .addScaledVector(right, 0.22);
+    this.flashlight.position.y -= 0.18;
     this.flashTarget.position.copy(this.camera.position)
       .addScaledVector(fwd, 11)
-      .addScaledVector(right, swayX * 6)
-      .add(new THREE.Vector3(0, swayY * 5 - 0.35, 0));
+      .addScaledVector(right, swayX * 6);
+    this.flashTarget.position.y += swayY * 5 - 0.35;
     this.flashlight.intensity = 135; // decay=2 物理衰减校准（亮一档）
   }
 
@@ -5601,11 +5661,11 @@ export class Game {
     this.moon.intensity = 0.16 + level * 2.4;
     this.moon.color.setHex(level > 0.05 ? 0xdfeaff : 0x54687e);
     const bg = this.scene.background as THREE.Color;
-    bg.setHex(th.fogColor).lerp(new THREE.Color(0x9db4cc), level * 0.75); // 天空骤亮
+    bg.setHex(th.fogColor).lerp(this.tmpLightningSky, level * 0.75); // 天空骤亮
     const glass = this.castle.windowGlass;
     if (glass) { // 全部窗户玻璃同步骤亮闪白（室内看窗明显闪一下）
       glass.emissiveIntensity = 0.26 + level * 3.5; // 平时更暗，闪电窗户照样骤亮
-      glass.emissive.setHex(0x87a2c0).lerp(new THREE.Color(0xf4f9ff), level);
+      glass.emissive.setHex(0x87a2c0).lerp(this.tmpLightningGlass, level);
     }
   }
 

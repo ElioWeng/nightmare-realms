@@ -109,6 +109,8 @@ try {
       g.player.set(pt.pos.x, Math.floor(pt.pos.y / 4) * 4, pt.pos.z + dz);
       g.grounded = true; g.vy = 0; park();
     };
+    out.chemOpen = g.puzzle.chemOpen;
+    at('chemCabinet', 1.4); g.interact(); // 柜门开后拾取撬棍+4F钥匙(两步流)
     out.s7 = g.puzzle.chem && !g.doorLocked(pz.stairDoorIds[9].id) && g.doorLocked(pz.doorIdByCode['402']);
     at('pry402', 1.0); g.interact(); park();
     out.pry = g.puzzle.pry && !g.doorLocked(pz.doorIdByCode['402']);
@@ -117,7 +119,7 @@ try {
     at('lock501', 1.0); g.interact(); out.pad501 = g.puzzlePad;
     return out;
   });
-  check('学校7-8 危化品柜+撬402+录音日志', s4.s7 && s4.pry && s4.s8 && s4.stair5);
+  console.log('s4',JSON.stringify(s4)); check('学校7-8 危化品柜+撬402+录音日志', s4.chemOpen && s4.s7 && s4.pry && s4.s8 && s4.stair5);
   await enterCode(page, s1.codes.lock5);
   const s5 = await page.evaluate(async () => {
     const g = window.__game; const out = {};
@@ -129,6 +131,20 @@ try {
       g.grounded = true; g.vy = 0; park();
     };
     out.principal = g.puzzle.principal && !g.doorLocked(pz.doorIdByCode['501']);
+    // 501真机bug回归:解锁后挂锁消失+门自动开+交互归还房门(可关可再开)+真实物理走进501
+    const d501 = g.castle.roomDoors[pz.doorIdByCode['501']];
+    out.lock501Gone = d501.lockMesh && d501.lockMesh.visible === false;
+    at('lock501', 1.0); g.yaw = 0;
+    for (let i = 0; i < 40; i++) g.updateRoomDoorAnim(1 / 60);
+    out.door501AutoOpen = g.roomDoorOpen(d501.id);
+    g.interact(); // 关门(证明已解锁点不再抢交互)
+    out.door501ToggleClose = g.roomDoorState.get(d501.id)?.open === false;
+    g.interact(); // 再开
+    for (let i = 0; i < 40; i++) g.updateRoomDoorAnim(1 / 60);
+    g.setMoveInput(0, 1);
+    for (let i = 0; i < 240 && g.player.z > -13; i++) { g.movePlayer(1 / 60); park(); }
+    g.setMoveInput(0, 0);
+    out.walkedInto501 = g.player.z <= -13;
     at('secret501', 1.4); g.interact(); out.s9 = g.puzzle.tape; g.interact(); park();
     // 10 侧门真实物理穿出
     g.player.set(-21.5, 0, 13.5); g.yaw = Math.PI; park();
@@ -143,7 +159,7 @@ try {
     g.interact(); out.padGate = g.puzzlePad;
     return out;
   });
-  console.log('s5',JSON.stringify(s5)); check('学校9-10 501暗格+侧门操场', s5.principal && s5.s9 && s5.s10 && s5.inPlayground, `pad=${s5.padGate}`);
+  console.log('s5',JSON.stringify(s5)); check('学校9-10 501挂锁消失/开门走进/暗格+侧门操场', s5.principal && s5.lock501Gone && s5.door501AutoOpen && s5.door501ToggleClose && s5.walkedInto501 && s5.s9 && s5.s10 && s5.inPlayground, `pad=${s5.padGate}`);
   await enterCode(page, s1.codes.truth);
   const s6 = await page.evaluate(async () => {
     const g = window.__game; const out = {};

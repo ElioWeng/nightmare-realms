@@ -60,6 +60,8 @@ export class HorrorAudio {
   private screamGainCmd = 0;
   private screamDist = Infinity;
   private croakTimer = 4; // 喉咙咯咯声计时（巡逻/警觉标志音）
+  private rageScreamAt = -99; // 合闸/狂暴尖啸冷却（警报每轮调用也只周期触发）
+  private rageScreamCount = 0;
   private croakCount = 0;
   private staticLevel = 0; // 当前静电指令增益（测试断言用）
 
@@ -400,6 +402,7 @@ export class HorrorAudio {
     const p = ctx.createStereoPanner();
     p.pan.value = Math.max(-1, Math.min(1, pan));
     src.connect(f).connect(g).connect(p).connect(this.master);
+    src.onended = () => { src.disconnect(); f.disconnect(); g.disconnect(); p.disconnect(); };
     src.start(t, Math.random() * 1.2);
     src.stop(t + dur + 0.05);
   }
@@ -419,6 +422,7 @@ export class HorrorAudio {
     const p = ctx.createStereoPanner();
     p.pan.value = Math.max(-1, Math.min(1, pan));
     osc.connect(g).connect(p).connect(this.master);
+    osc.onended = () => { osc.disconnect(); g.disconnect(); p.disconnect(); };
     osc.start(t);
     osc.stop(t + dur + 0.05);
   }
@@ -523,12 +527,19 @@ export class HorrorAudio {
       } else if (dist > 3) {
         this.voiceTimer = chasing ? 2.2 + Math.random() * 1.8 : 3.2 + Math.random() * 2.6;
         const kind = Math.random() < (chasing ? 0.45 : 0.3) ? 'laugh' : 'breath';
-        if (!this.playVoice(kind, dist, pan, occluded, hidden)) this.voiceTimer = 1.2;
+        if (!this.playVoice(kind, dist, pan, occluded, hidden)) {
+          // 采样未加载完/失败时合成气声兜底，不留空层
+          this.noiseBurst(0.7, 'bandpass', hidden ? 700 : 1500, 0.05, pan, 1.4);
+          this.voiceTimer = 1.2;
+        }
       } else {
         // 贴身：尖叫间隙耳边急促喘息/诡异笑声（尖叫段不叠）
         this.voiceTimer = 1.8 + Math.random() * 1.6;
         if (this.screamPhase === 'gap' || this.screamPhase === 'off') {
-          this.playVoice(Math.random() < 0.5 ? 'breath' : 'laugh', dist, pan, occluded, hidden);
+          if (!this.playVoice(Math.random() < 0.5 ? 'breath' : 'laugh', dist, pan, occluded, hidden)) {
+            this.noiseBurst(0.55, 'bandpass', hidden ? 650 : 1900, 0.075, pan, 1.6); // 贴脸呼吸兜底
+            this.noiseBurst(0.4, 'bandpass', hidden ? 600 : 1600, 0.055, pan, 1.6, 0.32);
+          }
         }
       }
     }
@@ -626,7 +637,8 @@ export class HorrorAudio {
           : 0;
         // 峰值限幅：贴脸+追击也封顶 0.24（压缩器再兜底），不伤耳
         const peak = Math.min(0.24,
-          (0.045 + Math.pow(closeness, 1.25) * 0.17) * (chasing ? 1.18 : 1));
+          (0.045 + Math.pow(closeness, 1.25) * 0.17) * (chasing ? 1.18 : 1)
+          * (hidden ? 0.5 : occluded ? 0.72 : 1)); // 躲柜/隔墙不只闷响，音量也衰减
         const target = peak * env;
         this.screamLevel = target / 0.24; // 归一 0..1
         this.screamGain.gain.setTargetAtTime(target, t, env > 0 ? 0.07 : 0.14);
@@ -935,6 +947,7 @@ export class HorrorAudio {
       muffleCutoff: this.muffleCutoff,
       peakCap: 0.24,
       staticLevel: this.staticLevel,
+      rageScreamCount: this.rageScreamCount,
     };
   }
 
@@ -965,9 +978,25 @@ export class HorrorAudio {
     this.tone(55, 28, 1.6, 0.9, 'sine');
   }
 
+  /** 合闸/狂暴尖啸：远处一声撕裂尖叫，14 秒冷却防警报轮次叠叫。 */
+  rageScream() {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    if (now - this.rageScreamAt < 14) return;
+    this.rageScreamAt = now;
+    this.rageScreamCount++;
+    const pan = (Math.random() - 0.5) * 1.2;
+    this.playVoice('scream', 13, pan, true, false, true);
+    this.tone(1180, 2240, 0.32, 0.055, 'sawtooth', pan, 0.05);
+    this.tone(2240, 860, 0.9, 0.065, 'sawtooth', pan, 0.34);
+    this.tone(2370, 910, 0.9, 0.025, 'sawtooth', pan, 0.34);
+    this.noiseBurst(1.0, 'bandpass', 3000, 0.045, pan, 2.2);
+  }
+
   /** 双出口警报：学校电铃/古堡钟声/医院广播蜂鸣，约 6 秒一轮（engine 每轮调用） */
   alarm(mapId: string) {
     if (!this.ctx) return;
+    this.rageScream(); // 合闸/狂暴警报伴随女鬼尖啸（内部冷却）
     if (mapId === 'castle') {
       for (let i = 0; i < 3; i++) {
         this.tone(392, 388, 1.8, 0.16, 'sine', 0, i * 1.6);
@@ -1170,9 +1199,9 @@ export class HorrorAudio {
 
 /**
  * 主页面恐怖音乐（标题界面 + 联机大厅）—— 纯 Web Audio 合成，零外部文件。
- * 组成：阴森小调旋律循环（古堡低音钢琴 / 医院高音音乐盒，Am–F–Dm–E 进行）
- * + 低弦 pad + 低音根音 + 风声；古堡偶发远钟/乌鸦/闪电远雷，医院偶发心电滴/推车。
- * 旋律音量按手机扬声器可闻设计（旧版只有 43Hz drone + 偶发单音，真机等于没声）。
+ * 组成：Ma 选定更恐怖版试听同配方——A1/B♭1/B1/E2/F2 不协和音簇持续压迫
+ * + 40 秒循环内心跳由约 1.06 秒/下加速到 0.54 秒/下 + B5/C#6 高音刺音。
+ * 音簇带低通锯齿泛音，手机扬声器也能听见压迫层，不只是不可闻的低频。
  * WKWebView（Muse iOS App 内置浏览器）解锁：navigator.audioSession='playback'
  * + 隐藏 <audio> 静音循环 + 手势内同步 resume + 静音 buffer 播放，四重保险。
  */
@@ -1189,9 +1218,12 @@ export class MenuAmbience {
   private active = false; // 是否处于「主页面应出声」状态（进游戏淡出后为 false）
   private timer = 0;
   private nextLightning = 0;
-  // 旋律音序器
+  // 更恐怖版 40 秒循环音序器
   private step = 0;
-  private nextNoteTime = 0;
+  private cycleStart = 0;
+  private nextClusterTime = 0;
+  private nextHeartbeatTime = 0;
+  private stingIndex = 0;
   onLightning: (() => void) | null = null; // 主页面古堡闪电视觉回调
   /** ctx 真实状态变化回调（UI 必须按真实状态显示，不许点按就假装已开启） */
   onStateChange: ((state: string) => void) | null = null;
@@ -1260,9 +1292,12 @@ export class MenuAmbience {
     this.master.gain.cancelScheduledValues(t);
     this.master.gain.setTargetAtTime(this.muted ? 0 : 1.0, t, 0.18); // 快速淡入，点按立刻听见旋律
     this.applyTheme(0.8);
-    if (!wasActive) { // 旋律从头立即起；已在播时重复点按不打断
+    if (!wasActive) { // 40 秒循环从头立即起；已在播时重复点按不打断
       this.step = 0;
-      this.nextNoteTime = t + 0.04;
+      this.cycleStart = t + 0.04;
+      this.nextClusterTime = this.cycleStart;
+      this.nextHeartbeatTime = this.cycleStart + 0.25;
+      this.stingIndex = 0;
     }
     this.scheduleLoop();
     this.notifyState();
@@ -1332,6 +1367,8 @@ export class MenuAmbience {
       theme: this.theme,
       masterGain: this.master?.gain.value ?? 0,
       step: this.step,
+      cycleElapsed: this.ctx && this.cycleStart ? Math.max(0, this.ctx.currentTime - this.cycleStart) % 40 : 0,
+      stingIndex: this.stingIndex,
       unlockPlaying: !!this.unlockEl && !this.unlockEl.paused,
     };
   }
@@ -1386,46 +1423,155 @@ export class MenuAmbience {
     this.hospGain.gain.value = this.theme !== 'castle' ? 1 : 0; // 学校主页用音乐盒声部
     this.hospGain.connect(this.master);
 
-    // 主页音乐=恐怖钢琴（Ma 选定预览1）：无雨声/风声底噪、无 drone/嗡鸣，只留钢琴+远钟+长混响
+    // 主页音乐=更恐怖版（Ma 选定）：不协和音簇+加速心跳+高音刺音，无雨声/风声
 
     const now = ctx.currentTime;
     this.nextLightning = now + 9 + Math.random() * 10;
   }
 
-  /** 调度循环：旋律音序（lookahead 精确排音）+ 偶发事件 */
+  /** 调度循环：40 秒恐怖循环（lookahead 精确排音）+ 古堡/学校闪电视觉 */
   private scheduleLoop() {
     if (this.timer) return;
     this.timer = window.setInterval(() => {
       if (!this.ctx || !this.active || this.ctx.state !== 'running') return;
       const now = this.ctx.currentTime;
-      // 旋律：提前 0.3 秒排音，避免 setInterval 抖动
-      if (this.nextNoteTime < now - 0.5) this.nextNoteTime = now + 0.04; // 挂起恢复后防追赶爆发
-      while (this.nextNoteTime < now + 0.3) {
-        this.scheduleStep(this.step, this.nextNoteTime);
-        this.step = (this.step + 1) % 32;
-        this.nextNoteTime += 0.81; // 32 步 ≈ 26 秒一循环，与预览1一致
+      if (!this.cycleStart || this.nextHeartbeatTime < now - 8) {
+        // 长挂起恢复后从当前时刻重起循环，防追赶爆发；短卡顿不重置(旧0.5s阈值在掉帧时
+        // 每tick都重置cycleStart，心跳/刺音永远排不上)
+        this.cycleStart = now + 0.04;
+        this.nextClusterTime = this.cycleStart;
+        this.nextHeartbeatTime = this.cycleStart + 0.25;
+        this.stingIndex = 0;
       }
-      if (this.theme !== 'hospital' && now >= this.nextLightning) { // 古堡/学校主页闪电
-        this.onLightning?.(); // 只闪视觉，不打雷声（无噪声底）
+      // 短卡顿后把过期排程钳到当前，循环相位保留
+      if (this.nextClusterTime < now - 0.1) this.nextClusterTime = now + 0.03;
+      if (this.nextHeartbeatTime < now - 0.1) this.nextHeartbeatTime = now + 0.05;
+      const horizon = now + 0.8;
+      while (this.nextClusterTime < horizon) {
+        this.clusterChord(this.nextClusterTime);
+        this.nextClusterTime += 8.5; // 长音簇分段续接，段间交叉淡化
+      }
+      while (this.nextHeartbeatTime < horizon) {
+        const elapsed = (this.nextHeartbeatTime - this.cycleStart) % 40;
+        this.heartbeat(this.nextHeartbeatTime, elapsed);
+        // 试听同参数：心跳间隔 1.06s 线性加速到 0.54s，40 秒后重置
+        const interval = 1.06 + (0.54 - 1.06) * Math.min(1, Math.max(0, elapsed / 40));
+        this.nextHeartbeatTime += interval;
+        this.step = Math.floor(elapsed);
+      }
+      // 高音刺音时刻与试听一致：5s B5、13s C#6、22s B5、31s B5
+      const stings = [[5, 95], [13, 97], [22, 95], [31, 95]] as const;
+      while (this.stingIndex < stings.length) {
+        const [at, midi] = stings[this.stingIndex];
+        const t = this.cycleStart + Math.floor(Math.max(0, now - this.cycleStart) / 40) * 40 + at;
+        const stingTime = t < now - 3 ? t + 40 : Math.max(t, now + 0.03); // 卡顿迟到也补响，不跳过
+        if (stingTime >= horizon) break;
+        this.sting(midi, stingTime);
+        this.stingIndex++;
+      }
+      if (this.stingIndex >= stings.length && now - this.cycleStart >= 40) {
+        this.cycleStart += 40 * Math.floor((now - this.cycleStart) / 40);
+        this.stingIndex = 0;
+      }
+      if (this.theme !== 'hospital' && now >= this.nextLightning) {
+        this.onLightning?.();
         this.nextLightning = now + 22 + Math.random() * 28;
       }
     }, 110);
   }
 
-  /** 恐怖钢琴主页音乐（预览1同款）：低音稀疏单音+不协和音程+长混响+远钟，无雨声风声。 */
-  private scheduleStep(step: number, t: number) {
-    if (!this.ctx || !this.castleGain || !this.hospGain) return;
-    const castle = this.theme === 'castle';
-    const out = castle ? this.castleGain : this.hospGain;
-    // 按图微调音区：古堡最低、学校居中、医院略高，音色统一恐怖钢琴
-    const shift = castle ? 0 : this.theme === 'school' ? 2 : 3;
-    // 低音区稀疏单音 + 三全音/小二度不协和，间隔长（0=休止）
-    const notes = [45, 0, 0, 51, 0, 0, 46, 0, 45, 0, 0, 0, 56, 0, 55, 0,
-                   45, 0, 0, 51, 0, 0, 50, 0, 44, 0, 0, 0, 45, 0, 0, 0];
-    const note = notes[step];
-    if (note) this.melodyNote(note + shift, t, out, true);
-    // 远处钟声：约第 6 秒与第 17 秒各一声（与预览1一致）
-    if (step === 7 || step === 21) this.bell(out, t);
+  /** 不协和音簇：A1/B♭1/B1/E2/F2 等强持续，低通锯齿带泛音，慢 swell。 */
+  private clusterChord(t: number) {
+    if (!this.ctx || !this.master) return;
+    const ctx = this.ctx;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 260;
+    lp.Q.value = 0.7;
+    const g = ctx.createGain();
+    const dur = 9.4;
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.16, t + 1.6);
+    g.gain.setValueAtTime(0.16, t + dur - 1.8);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    lp.connect(g).connect(this.master);
+    for (const midi of [33, 34, 35, 40, 41]) {
+      const osc = ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.value = MenuAmbience.midiHz(midi);
+      const og = ctx.createGain();
+      og.gain.value = 0.2;
+      osc.connect(og).connect(lp);
+      osc.onended = () => { osc.disconnect(); og.disconnect(); };
+      osc.start(t);
+      osc.stop(t + dur + 0.1);
+    }
+    // 试听中段的 A2 泛音 swell（约 20.5s/37.5s 的压迫抬升感）
+    const elapsed = (t - this.cycleStart) % 40;
+    if (elapsed > 16 && elapsed < 22 || elapsed > 33) {
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.value = 110;
+      const og = ctx.createGain();
+      og.gain.setValueAtTime(0.0001, t + 3.5);
+      og.gain.exponentialRampToValueAtTime(0.055, t + 5.2);
+      og.gain.exponentialRampToValueAtTime(0.0001, t + 8.8);
+      osc.connect(og).connect(this.master);
+      osc.onended = () => { osc.disconnect(); og.disconnect(); };
+      osc.start(t + 3.5);
+      osc.stop(t + 9);
+    }
+  }
+
+  /** 心跳：F1 附近低频双击（lub-dub），越接近循环末越急、略强。 */
+  private heartbeat(t: number, elapsed: number) {
+    if (!this.ctx || !this.master) return;
+    const ctx = this.ctx;
+    const urgency = Math.min(1, Math.max(0, elapsed / 40));
+    const thump = (at: number, gain: number) => {
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(58, at);
+      osc.frequency.exponentialRampToValueAtTime(38, at + 0.16);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, at);
+      g.gain.exponentialRampToValueAtTime(gain, at + 0.018);
+      g.gain.exponentialRampToValueAtTime(0.0001, at + 0.24);
+      // 90Hz 泛音让手机扬声器也能感到心跳
+      const harm = ctx.createOscillator();
+      harm.type = 'triangle';
+      harm.frequency.value = 87.3;
+      const hg = ctx.createGain();
+      hg.gain.setValueAtTime(0.0001, at);
+      hg.gain.exponentialRampToValueAtTime(gain * 0.22, at + 0.015);
+      hg.gain.exponentialRampToValueAtTime(0.0001, at + 0.16);
+      osc.connect(g).connect(this.master!);
+      harm.connect(hg).connect(this.master!);
+      osc.onended = () => { osc.disconnect(); g.disconnect(); };
+      harm.onended = () => { harm.disconnect(); hg.disconnect(); };
+      osc.start(at); osc.stop(at + 0.3);
+      harm.start(at); harm.stop(at + 0.2);
+    };
+    thump(t, 0.34 + urgency * 0.14);
+    thump(t + 0.17, 0.2 + urgency * 0.08);
+  }
+
+  /** 高音刺音：B5/C#6 纯正弦长衰减 + 回声，试听同音高。 */
+  private sting(midi: number, t: number) {
+    if (!this.ctx || !this.master) return;
+    const ctx = this.ctx;
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.value = MenuAmbience.midiHz(midi);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.13, t + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 2.9);
+    osc.connect(g).connect(this.master);
+    if (this.delaySend) g.connect(this.delaySend);
+    osc.onended = () => { osc.disconnect(); g.disconnect(); };
+    osc.start(t);
+    osc.stop(t + 3);
   }
 
   private static midiHz(midi: number) { return 440 * Math.pow(2, (midi - 69) / 12); }
@@ -1449,6 +1595,7 @@ export class MenuAmbience {
       og.gain.exponentialRampToValueAtTime(g, t + 0.008);
       og.gain.exponentialRampToValueAtTime(0.0001, t + dur);
       osc.connect(og).connect(lp);
+      osc.onended = () => { osc.disconnect(); og.disconnect(); };
       osc.start(t);
       osc.stop(t + dur + 0.1);
     }
@@ -1522,6 +1669,7 @@ export class MenuAmbience {
       og.gain.exponentialRampToValueAtTime(g, t + 0.01);
       og.gain.exponentialRampToValueAtTime(0.0001, t + dur);
       osc.connect(og).connect(lp);
+      osc.onended = () => { osc.disconnect(); og.disconnect(); };
       osc.start(t);
       osc.stop(t + dur + 0.1);
     }

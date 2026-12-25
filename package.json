@@ -50,7 +50,8 @@
       ],
       "category": "Game",
       "icon": "build/icon.png",
-      "artifactName": "NightmareRealms.${ext}"
+      "artifactName": "NightmareRealms.${ext}",
+      "maintainer": "ElioWeng <ElioWeng@users.noreply.github.com>"
     },
     "deb": {
       "artifactName": "NightmareRealms.${ext}"
@@ -58,5 +59,9 @@
     "directories": {
       "output": "release-linux"
     }
+  },
+  "author": {
+    "name": "ElioWeng",
+    "email": "ElioWeng@users.noreply.github.com"
   }
 }

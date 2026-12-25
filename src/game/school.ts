@@ -1409,24 +1409,27 @@ export function buildSchool(b: Builder): CastleData {
     const g = new THREE.Group(); g.position.set(x, y, z); build(g);
     b.group.add(g); propGroups[id] = g; return g;
   };
-  const paperMat = new THREE.MeshStandardMaterial({ color: 0xcfc8b4, roughness: 1 });
+  const paperMat = new THREE.MeshStandardMaterial({ color: 0xcfc8b4, roughness: 1, emissive: 0x4a4230, emissiveIntensity: 0.55 });
   mkProp('dutyRecord', 26.5, 0.78, 5.2, (g) => {
     const paper = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.02, 0.58), paperMat);
     paper.rotation.y = 0.3; g.add(paper);
   });
   desk(26.5, 0, 5.2, 0.3);
   mkProp('uvLamp', -23, 0.8, -14.5, (g) => {
-    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.055, 0.24, 10),
-      new THREE.MeshStandardMaterial({ color: 0x2a2e38, roughness: 0.4, metalness: 0.6 }));
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.085, 0.38, 12),
+      new THREE.MeshStandardMaterial({ color: 0x2a2e38, roughness: 0.35, metalness: 0.6, emissive: 0x2a1650, emissiveIntensity: 0.8 }));
     body.rotation.z = Math.PI / 2.3; g.add(body);
-    const lens = new THREE.Mesh(new THREE.CircleGeometry(0.04, 12),
-      new THREE.MeshBasicMaterial({ color: 0x9a6aff }));
-    lens.position.set(0.1, 0.05, 0); lens.rotation.y = Math.PI / 2.6; g.add(lens);
+    const lens = new THREE.Mesh(new THREE.CircleGeometry(0.065, 14),
+      new THREE.MeshBasicMaterial({ color: 0xb98aff }));
+    lens.position.set(0.16, 0.08, 0); lens.rotation.y = Math.PI / 2.6; g.add(lens);
+    const halo = new THREE.Mesh(new THREE.SphereGeometry(0.17, 12, 10),
+      new THREE.MeshBasicMaterial({ color: 0x8a5aff, transparent: true, opacity: 0.16, depthWrite: false }));
+    g.add(halo);
   });
   desk(-23, 0, -14.5, 0.2);
   mkProp('diary', -9, 0.78, -13.2, (g) => {
     const book = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.05, 0.46),
-      new THREE.MeshStandardMaterial({ color: 0x4a3a34, roughness: 1 }));
+      new THREE.MeshStandardMaterial({ color: 0x5a463c, roughness: 1, emissive: 0x2e2018, emissiveIntensity: 0.6 }));
     book.rotation.y = -0.4; g.add(book);
   });
   desk(-9, 0, -13.2, -0.2);
@@ -1488,12 +1491,55 @@ export function buildSchool(b: Builder): CastleData {
 
   // 11步链新道具：305危化品柜/402录音机/501暗格
   mkProp('chemCabinet', -28.2, 8, -4, (g) => {
-    const cab = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.9, 0.6),
-      new THREE.MeshStandardMaterial({ color: 0x5a4a28, roughness: 0.5, metalness: 0.6 }));
-    cab.position.y = 0.95; cab.castShadow = true; g.add(cab);
-    const stripe = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.18, 0.62),
-      new THREE.MeshStandardMaterial({ color: 0x8a6a1e, roughness: 0.6 }));
-    stripe.position.y = 1.55; g.add(stripe);
+    g.rotation.y = Math.PI / 2; // 西翼房间：柜门朝东对着房间（旧朝南贴墙侧面）
+    const shellMat = new THREE.MeshStandardMaterial({ color: 0x5a4a28, roughness: 0.5, metalness: 0.6 });
+    const innerMat = new THREE.MeshStandardMaterial({ color: 0x2e2a22, roughness: 0.9 });
+    const panel = (w: number, h: number, d: number, x: number, y: number, z: number, mat = shellMat) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+      m.position.set(x, y, z); m.castShadow = true; g.add(m); return m;
+    };
+    panel(1.1, 1.9, 0.06, 0, 0.95, -0.27, innerMat); // 背板
+    panel(0.06, 1.9, 0.6, -0.52, 0.95, 0); panel(0.06, 1.9, 0.6, 0.52, 0.95, 0);
+    panel(1.1, 0.06, 0.6, 0, 1.87, 0); panel(1.1, 0.06, 0.6, 0, 0.03, 0);
+    panel(1.0, 0.04, 0.52, 0, 0.62, 0, innerMat); // 隔层
+    // 柜门（左铰链，输编号后打开）
+    const door = new THREE.Group(); door.position.set(-0.55, 0, 0.3); g.add(door);
+    const leaf = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.9, 0.05), shellMat);
+    leaf.position.set(0.55, 0.95, 0); leaf.castShadow = true; door.add(leaf);
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.18, 0.02),
+      new THREE.MeshStandardMaterial({ color: 0xa87e22, roughness: 0.55, emissive: 0x3a2a08, emissiveIntensity: 0.7 }));
+    stripe.position.set(0.55, 1.55, 0.04); door.add(stripe);
+    const handle = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.34, 0.06),
+      new THREE.MeshStandardMaterial({ color: 0x9aa0a4, metalness: 0.85, roughness: 0.35 }));
+    handle.position.set(1.0, 0.95, 0.06); door.add(handle);
+    propGroups.chemDoor = door;
+    // 柜内撬棍：大号红身斜靠+弯爪+橙色光晕，开柜一眼可见
+    const crow = new THREE.Group(); crow.position.set(0.02, 0.1, 0.08); crow.rotation.z = -0.32; g.add(crow);
+    const crowMat = new THREE.MeshStandardMaterial({
+      color: 0xb83a26, roughness: 0.38, metalness: 0.55, emissive: 0x7a1e0e, emissiveIntensity: 0.85,
+    });
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, 1.25, 10), crowMat);
+    shaft.position.y = 0.62; crow.add(shaft);
+    const claw = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.034, 8, 14, Math.PI * 0.85), crowMat);
+    claw.position.set(-0.1, 1.28, 0); claw.rotation.z = 2.2; crow.add(claw);
+    const tip = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.045, 0.02), crowMat);
+    tip.position.set(0.05, 0.02, 0); tip.rotation.z = 0.5; crow.add(tip);
+    const crowHalo = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 1.35, 10),
+      new THREE.MeshBasicMaterial({ color: 0xff7a3c, transparent: true, opacity: 0.08, depthWrite: false }));
+    crowHalo.position.y = 0.65; crow.add(crowHalo);
+    propGroups.crowbar = crow;
+    // 柜内 4F 钥匙：大号黄铜挂左侧
+    const key = new THREE.Group(); key.position.set(-0.3, 1.35, 0.12); key.rotation.z = 0.25; g.add(key);
+    const brass = new THREE.MeshStandardMaterial({
+      color: 0xc9a24a, metalness: 0.85, roughness: 0.3, emissive: 0x6a4d12, emissiveIntensity: 0.9,
+    });
+    const bow = new THREE.Mesh(new THREE.TorusGeometry(0.09, 0.028, 8, 18), brass); key.add(bow);
+    const kshaft = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.34, 8), brass);
+    kshaft.position.y = -0.24; key.add(kshaft);
+    const tooth = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.05, 0.03), brass);
+    tooth.position.set(0.05, -0.36, 0); key.add(tooth);
+    const tooth2 = tooth.clone(); tooth2.position.y = -0.27; key.add(tooth2);
+    propGroups.key4f = key;
   });
   b.invisibleCollider(-28.8, -27.6, -4.4, -3.6, 8, 10, 'wall');
   mkProp('broadcastLog', -10, 12.78, -16, (g) => {
@@ -1501,7 +1547,7 @@ export function buildSchool(b: Builder): CastleData {
       new THREE.MeshStandardMaterial({ color: 0x2c3034, roughness: 0.45, metalness: 0.5 }));
     g.add(rec);
     const reel = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.03, 14),
-      new THREE.MeshStandardMaterial({ color: 0x9aa0a4, metalness: 0.8, roughness: 0.35 }));
+      new THREE.MeshStandardMaterial({ color: 0x9aa0a4, metalness: 0.8, roughness: 0.35, emissive: 0x333a40, emissiveIntensity: 0.8 }));
     reel.position.set(-0.13, 0.1, 0); g.add(reel);
     const reel2 = reel.clone(); reel2.position.x = 0.13; g.add(reel2);
   });
@@ -1513,6 +1559,12 @@ export function buildSchool(b: Builder): CastleData {
     const slot = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.08, 0.06),
       new THREE.MeshStandardMaterial({ color: 0x14181c, roughness: 0.8 }));
     slot.position.set(0, 1.1, 0.27); g.add(slot);
+    const tape = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.28, 0.05),
+      new THREE.MeshStandardMaterial({ color: 0x24303c, roughness: 0.5, emissive: 0x1a3a4a, emissiveIntensity: 0.9 }));
+    tape.position.set(-0.2, 0.72, 0.28); g.add(tape);
+    const card = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.2, 0.02),
+      new THREE.MeshStandardMaterial({ color: 0xcfd8dc, roughness: 0.4, emissive: 0x2a5a4a, emissiveIntensity: 0.9 }));
+    card.position.set(0.28, 0.72, 0.28); card.rotation.z = -0.15; g.add(card);
   });
   b.invisibleCollider(-28.7, -27.3, -18.1, -17.4, 16, 17.6, 'wall');
   // 楼梯间冷灰喷漆楼层号（中央梯+两翼梯，每层）
@@ -1606,7 +1658,7 @@ export function buildSchool(b: Builder): CastleData {
   });
   {
     const plane = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 1.1), uvChemMat);
-    plane.position.set(-28.2, 9.5, -3.66);
+    plane.position.set(-27.82, 9.5, -4); plane.rotation.y = Math.PI / 2;
     b.group.add(plane);
   }
   const puzzle: PuzzleData = {
@@ -1620,9 +1672,9 @@ export function buildSchool(b: Builder): CastleData {
       { id: 'medicalRecord', pos: new THREE.Vector3(26.5, 4.8, -3), label: '翻找病历单' },
       { id: 'safe', pos: new THREE.Vector3(27.5, 4.6, -17.7), label: '教务处保险箱' },
       { id: 'chemCabinet', pos: new THREE.Vector3(-28.2, 8.9, -4), label: '危化品柜' },
-      { id: 'pry402', pos: new THREE.Vector3(-7.5, 13.1, -11.2), label: '402 广播室门' },
+      { id: 'pry402', pos: new THREE.Vector3(-12.5, 13.1, -11.2), label: '402 广播室门' },
       { id: 'broadcastLog', pos: new THREE.Vector3(-10, 12.8, -16), label: '录音日志' },
-      { id: 'lock501', pos: new THREE.Vector3(-25.5, 17.1, -11.2), label: '501 锁具' },
+      { id: 'lock501', pos: new THREE.Vector3(-20.5, 17.1, -11.2), label: '501 锁具' },
       { id: 'secret501', pos: new THREE.Vector3(-28, 16.9, -17.8), label: '校长室暗格' },
       { id: 'gate', pos: new THREE.Vector3(0, 1.2, 55.2), label: '操场中央铁门' },
     ],

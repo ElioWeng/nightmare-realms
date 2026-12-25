@@ -2084,6 +2084,15 @@ export class Game {
   }
   toggleRoomDoor(id: number) {
     if (this.doorLocked(id)) {
+      const pz = this.castle.puzzle;
+      if (this.mapId === 'school' && pz) {
+        if (pz.doorIdByCode['402'] === id && this.puzzle.chem && !this.puzzle.pry) {
+          this.puzzleInteract('pry402'); return;
+        }
+        if (pz.doorIdByCode['501'] === id && !this.puzzle.principal) {
+          this.puzzleInteract('lock501'); return;
+        }
+      }
       this.audio.lockedDoor();
       this.showMessage(this.doorLockReason(id));
       return;
@@ -2802,7 +2811,7 @@ export class Game {
       if (code === '104') return '104 配电房断电门禁——先拿到保险丝';
       if (code === '204' || code === '207') return '2F 门禁断电锁死——先去 104 合闸';
       if (code === '305') return '305 实验室刷卡门——需要 3F 门禁卡（204 保险箱）';
-      if (code === '402') return '402 广播室被木板钉死——需要撬棍（305 危化品柜）';
+      if (code === '402') return this.puzzle.chem ? '402 被木板钉死——交互用撬棍破门（响声会引她）' : this.puzzle.chemOpen ? '402 被木板钉死——撬棍还在 305 危化品柜里没拾取' : '402 广播室被木板钉死——需要撬棍（305 危化品柜）';
       if (code === '501') return '501 校长室锁具——交互门旁密码锁（密码在 402 录音日志）';
       return `${code} 挂着锁，推不开`;
     }
@@ -2853,6 +2862,9 @@ export class Game {
       g.rig.group.visible = i < this.ghosts.length && this.ghostActive();
     });
     if (pz.propGroups.uvLamp) pz.propGroups.uvLamp.visible = !f.uv;
+    if (pz.propGroups.chemDoor) pz.propGroups.chemDoor.rotation.y = (f.chemOpen || f.chem) ? -1.85 : 0;
+    if (pz.propGroups.crowbar) pz.propGroups.crowbar.visible = !f.chem;
+    if (pz.propGroups.key4f) pz.propGroups.key4f.visible = !f.chem;
     const ensureCollider = (col: CastleData['colliders'][number], present: boolean) => {
       const idx = this.castle.colliders.indexOf(col);
       if (present && idx < 0) this.castle.colliders.push(col);
@@ -2910,11 +2922,12 @@ export class Game {
       case 'safe': return f.safe204 ? '保险箱空了' : '交互输入保险箱密码（输码时她不会停）';
       case 'uvWall305': return f.chemSeen ? '隐藏编号已记进线索本'
         : this.uvOn ? '交互记录隐藏编号' : '柜门好像有编号——切 UV 紫光照照';
-      case 'chemCabinet': return f.chem ? '危化品柜空了'
+      case 'chemCabinet': return f.chem ? '危化品柜空了——撬棍已拾取，去 402 撬门'
+        : f.chemOpen ? '交互拾取撬棍和 4F 钥匙'
         : !f.chemSeen ? (this.uvOn ? '交互记录柜门隐藏编号' : '柜门好像有编号——切 UV 紫光照照')
         : '交互输入危化品柜编号密码';
       case 'pry402': return f.pry ? '402 广播室已撬开'
-        : f.chem ? '交互用撬棍破门（响声会引她）' : '402 门被木板钉死——需要撬棍';
+        : f.chem ? '交互用撬棍破门（响声会引她）' : f.chemOpen ? '402 门被木板钉死——撬棍还在 305 柜里，先去拾取' : '402 门被木板钉死——需要撬棍（305 危化品柜）';
       case 'broadcastLog': return f.broadcast ? '再听录音日志' : '播放录音日志（她不会停）';
       case 'lock501': return f.principal ? '501 已解锁' : '交互输入 5F 锁具密码';
       case 'secret501': return f.tape ? '暗格空了' : '打开校长室暗格';
@@ -2931,6 +2944,11 @@ export class Game {
     const f = this.puzzle;
     if (id === 'fuseBox' && !f.fuse) { this.puzzlePad = 'fuse'; this.pushHud(); return; }
     if (id === 'safe' && !f.safe204) { this.puzzlePad = 'safe'; this.pushHud(); return; }
+    if (id === 'chemCabinet' && f.chemOpen && !f.chem) {
+      if (this.netRole === 'guest') this.cb.onPuzzleAction?.('chemPickup');
+      else this.puzzleAction('chemPickup', undefined, true);
+      return;
+    }
     if (id === 'chemCabinet' && !f.chem) {
       if (!f.chemSeen && this.uvOn) {
         if (this.netRole === 'guest') this.cb.onPuzzleAction?.('uvWall305');
@@ -3061,18 +3079,30 @@ export class Game {
         }
         break;
       case 'code:chem':
-        if (!f.chem && code === this.codes.chem) {
-          f.chem = true; changed = true;
+        if (!f.chemOpen && !f.chem && code === this.codes.chem) {
+          f.chemOpen = true; changed = true;
           this.audio.pickup();
-          this.showMessage('危化品柜开了：4F 钥匙+撬棍——上 4F 撬 402 广播室');
-        } else if (!f.chem) {
+          this.showMessage('柜门开了——里面是撬棍和 4F 钥匙，交互拾取');
+        } else if (!f.chemOpen && !f.chem) {
           this.audio.lockedDoor();
           this.showMessage('编号不对——切 UV 照 305 柜门看隐藏编号');
+        }
+        break;
+      case 'chemPickup':
+        if (f.chemOpen && !f.chem) {
+          f.chem = true; changed = true;
+          this.audio.pickup();
+          this.showMessage('拿到撬棍和 4F 钥匙——上 4F 撬 402 广播室');
         }
         break;
       case 'pry402':
         if (!f.pry && f.chem) {
           f.pry = true; changed = true;
+          const door402 = this.castle.puzzle?.doorIdByCode['402'];
+          if (door402 !== undefined) {
+            this.applyRoomDoorState(door402, true);
+            if (this.netRole === 'host') this.cb.onNetRoomDoor?.(door402, true);
+          }
           this.alarmT = Math.max(this.alarmT, 12);
           this.alarmAt.copy(this.player);
           this.showMessage('撬棍破开 402 木板门——响声引她了，快进去听录音日志');

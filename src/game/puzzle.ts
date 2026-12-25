@@ -11,7 +11,8 @@ export interface PuzzleFlags {
   medical: boolean; // 5 病历单（日期密码B）
   safe204: boolean; // 6 204保险箱开 -> 3F门禁卡+残缺校报 -> 3F/305解锁
   chemSeen: boolean; // 7 305 UV照隐藏编号C
-  chem: boolean; // 7 危化品柜开 -> 4F钥匙+撬棍 -> 4F解锁
+  chemOpen: boolean; // 7 输编号开柜门（撬棍/钥匙在柜内可见，尚未拾取）
+  chem: boolean; // 7 拾取撬棍+4F钥匙 -> 4F解锁
   pry: boolean; // 8 撬棍破402门
   broadcast: boolean; // 8 402撬门录音日志 -> 5F锁具密码+真相线索 -> 5F解锁
   principal: boolean; // 9 输5F锁具密码开501
@@ -23,7 +24,7 @@ export interface PuzzleFlags {
 }
 export const emptyPuzzle = (): PuzzleFlags => ({
   duty: false, uv: false, diary: false, uvSeen: false, fuse: false,
-  power: false, medical: false, safe204: false, chemSeen: false, chem: false, pry: false,
+  power: false, medical: false, safe204: false, chemSeen: false, chemOpen: false, chem: false, pry: false,
   broadcast: false, principal: false, tape: false, sideOpen: false,
   gateCodeOk: false, gateProgress: 0, gateOpen: false,
 });
@@ -84,11 +85,11 @@ export function journalEntries(f: PuzzleFlags, c: PuzzleCodes): JournalEntry[] {
   });
   if (f.safe204) out.push({
     id: 'safe204', title: '3F 门禁卡 + 残缺校报（204 教务处）',
-    text: '保险箱里是 3F 门禁卡和一张残缺校报。\n校报残文：「……305 实验室危化品柜的编号只有紫光下才看得全，柜里存着 4F 的钥匙和维修撬棍……校长把真相锁进了 501 暗格……」',
+    text: '保险箱里是 3F 门禁卡和一张残缺校报。\n校报残文：「……305 实验室危化品柜的编号只有紫光下才看得全，柜里存着 4F 的钥匙和维修撬棍……校长把真相锁进了 501 暗格……」\n步骤：上 3F 进 305 → 点「UV」紫光照柜门 → 交互记录编号 → 再交互输编号开柜 → 柜门开后交互拾取里面的撬棍和 4F 钥匙。',
   });
   if (f.chemSeen) out.push({
     id: 'chemSeen', title: '危化品柜隐藏编号（305 实验室）',
-    text: `紫光下柜门浮出编号：「${c.chem}」。这就是危化品柜的密码。`,
+    text: `紫光下柜门浮出编号：「${c.chem}」。\n对着危化品柜交互，输入这个编号开柜；柜门打开后，再交互一次拾取柜里的撬棍和 4F 钥匙。`,
   });
   if (f.chem) out.push({
     id: 'chem', title: '4F 钥匙 + 撬棍（305 危化品柜）',
@@ -116,7 +117,7 @@ export function puzzleObjective(f: PuzzleFlags): string {
   if (!f.power) return '4/11 · 去 104 配电房装保险丝合闸';
   if (!f.medical) return '5/11 · 上 2F，207 校医室翻病历单';
   if (!f.safe204) return '6/11 · 204 教务处开保险箱';
-  if (!f.chem) return '7/11 · 刷卡上 3F，305 实验室开危化品柜';
+  if (!f.chem) return f.chemOpen ? '7/11 · 305 危化品柜已开——交互拾取撬棍和 4F 钥匙' : '7/11 · 刷卡上 3F，305 实验室开危化品柜';
   if (!f.broadcast) return '8/11 · 上 4F，撬棍破 402 广播室门';
   if (!f.tape) return '9/11 · 上 5F，501 校长室暗格';
   if (!f.sideOpen) return '10/11 · 逃回 1F，侧门去操场';

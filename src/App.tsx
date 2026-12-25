@@ -1009,6 +1009,9 @@ export default function App() {
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
       if (phaseRef.current === 'wincine') { gameRef.current?.skipWinCine(); return; }
       if (e.code !== 'Escape') return;
+      if (journalOpen) { setJournalOpen(false); return; }
+      if (hudRef.current.puzzle?.pad) { gameRef.current?.closePuzzlePad(); setPadInput(''); return; }
+      if (hudRef.current.noteText) { gameRef.current?.interact(); return; }
       if (mapOpenRef.current) { closeMap(); return; }
       if (phaseRef.current === 'playing') openPauseMenu();
       else if (phaseRef.current === 'paused' || mpPauseOpen) closePauseMenu();
@@ -1016,7 +1019,7 @@ export default function App() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isTouch, mpPauseOpen]);
+  }, [isTouch, mpPauseOpen, journalOpen]);
 
   // 电脑 M 键开关地图
   useEffect(() => {
@@ -1438,7 +1441,10 @@ export default function App() {
       if (phaseRef.current === 'playing') e.preventDefault();
     };
     const onTouchMove = (e: TouchEvent) => {
-      if (phaseRef.current === 'playing') e.preventDefault();
+      if (phaseRef.current !== 'playing') return;
+      const t = e.target as HTMLElement | null;
+      if (t?.closest?.('.panel-scroll')) return; // 设置/线索本等长面板内允许滑动
+      e.preventDefault();
     };
     document.addEventListener('touchmove', onTouchMove, { passive: false });
     document.addEventListener('gesturestart', onGesture);
@@ -1486,7 +1492,7 @@ export default function App() {
           onTouchEnd={(e) => e.stopPropagation()}
           onClick={(e) => { e.currentTarget.blur(); toggleMenuMusic(); }}
           aria-label="主页面音乐开关"
-          className="glass absolute right-4 top-4 z-[60] flex h-12 items-center gap-2 rounded-full px-5 text-sm tracking-[0.15em] text-red-100/95 active:scale-[0.96]"
+          className={`glass absolute right-4 ${mpScreen === 'lobby' ? 'top-24' : 'top-4'} z-[60] flex h-12 items-center gap-2 rounded-full px-5 text-sm tracking-[0.15em] text-red-100/95 active:scale-[0.96]`}
         >
           {menuMuted || menuCtxState !== 'running' ? (
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
@@ -1928,8 +1934,11 @@ export default function App() {
 
       {/* 纸条阅读层：阅读时怪物/计时暂停；电脑按交互键、手机点「收起」关闭 */}
       {phase === 'playing' && hud.noteText && (
-        <div className="absolute inset-0 z-40 flex items-center justify-center bg-black/45 p-5">
-          <div className="glass fade-up w-full max-w-[440px] rounded-[26px] p-7">
+        <div className="absolute inset-0 z-40 flex items-center justify-center bg-black/45 p-5"
+          onPointerDown={(e) => { if (e.target === e.currentTarget) gameRef.current?.interact(); }}>
+          <div className="glass fade-up relative w-full max-w-[440px] rounded-[26px] p-7">
+            <button aria-label="关闭" data-close-x="1" onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); gameRef.current?.interact(); }}
+              className="glass-soft absolute right-3 top-3 flex h-10 w-10 items-center justify-center rounded-full text-lg text-white/90 active:scale-95">✕</button>
             <p className="text-[11px] tracking-[0.45em] text-amber-200/70">{hud.puzzle ? '线索 · 已记进线索本' : `${theme.noteName} ${hud.notesFound}/8`}</p>
             <h3 className="mt-2 text-2xl font-bold tracking-wide text-amber-50">{hud.noteTitle}</h3>
             <p className="mt-4 whitespace-pre-line text-[15px] leading-8 text-white/85">{hud.noteText}</p>
@@ -1951,10 +1960,10 @@ export default function App() {
       {phase === 'playing' && hud.puzzle && (
         <div className="absolute bottom-[24%] left-3 z-30 flex flex-col gap-2 sm:bottom-[18%]">
           <button
-            aria-label="打开线索本"
+            aria-label="开关线索本"
             data-journal-btn="1"
             className="glass-soft flex h-14 w-14 flex-col items-center justify-center rounded-full text-[11px] text-indigo-100 active:scale-95"
-            onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); setJournalOpen(true); }}
+            onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); setJournalOpen((v) => !v); }}
           >
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
               <path d="M5 3h13a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H5zM5 3v18M9 8h6M9 12h6" strokeLinecap="round" />
@@ -1978,8 +1987,11 @@ export default function App() {
 
       {/* 线索本界面：只收录已发现线索，无任务箭头/穿墙高亮；打开时游戏不暂停 */}
       {phase === 'playing' && hud.puzzle && journalOpen && (
-        <div className="absolute inset-0 z-40 flex items-center justify-center bg-black/45 p-5" data-journal="1">
-          <div className="glass fade-up max-h-[86vh] w-full max-w-[460px] overflow-y-auto rounded-[26px] p-6">
+        <div className="absolute inset-0 z-40 flex items-center justify-center bg-black/45 p-5" data-journal="1"
+          onPointerDown={(e) => { if (e.target === e.currentTarget) setJournalOpen(false); }}>
+          <div className="glass fade-up relative max-h-[86vh] w-full max-w-[460px] panel-scroll rounded-[26px] p-6">
+            <button aria-label="关闭" data-close-x="1" onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); setJournalOpen(false); }}
+              className="glass-soft absolute right-3 top-3 flex h-10 w-10 items-center justify-center rounded-full text-lg text-white/90 active:scale-95">✕</button>
             <p className="text-[11px] tracking-[0.45em] text-indigo-200/70">线索本 · {hud.puzzle.objective}</p>
             {hud.puzzle.journal.length === 0 && (
               <p className="mt-4 text-[15px] leading-8 text-white/70">还没有线索。先去 108 门卫室看看。</p>
@@ -2002,10 +2014,13 @@ export default function App() {
 
       {/* 密码盘：输码时游戏不暂停，女鬼实时巡逻 */}
       {phase === 'playing' && hud.puzzle && hud.puzzle.pad && (
-        <div className="absolute inset-0 z-40 flex items-center justify-center bg-black/40 p-5" data-puzzle-pad={hud.puzzle.pad}>
-          <div className="glass fade-up w-full max-w-[320px] rounded-[26px] p-6 text-center">
+        <div className="absolute inset-0 z-40 flex items-center justify-center bg-black/40 p-5" data-puzzle-pad={hud.puzzle.pad}
+          onPointerDown={(e) => { if (e.target === e.currentTarget) { gameRef.current?.closePuzzlePad(); setPadInput(''); } }}>
+          <div className="glass fade-up relative w-full max-w-[320px] rounded-[26px] p-6 text-center">
+            <button aria-label="关闭" data-close-x="1" onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); gameRef.current?.closePuzzlePad(); setPadInput(''); }}
+              className="glass-soft absolute right-3 top-3 flex h-10 w-10 items-center justify-center rounded-full text-lg text-white/90 active:scale-95">✕</button>
             <p className="text-[11px] tracking-[0.4em] text-amber-200/70">
-              {hud.puzzle.pad === 'fuse' ? '铁皮箱密码' : hud.puzzle.pad === 'safe' ? '保险箱密码' : '刷卡 · 真相密码'}
+              {hud.puzzle.pad === 'fuse' ? '铁皮箱密码' : hud.puzzle.pad === 'safe' ? '保险箱密码' : hud.puzzle.pad === 'chem' ? '危化品柜编号' : hud.puzzle.pad === 'lock501' ? '501 锁具密码' : '刷卡 · 真相密码'}
             </p>
             <div className="mt-3 flex justify-center gap-2" aria-label="已输入密码">
               {[0, 1, 2, 3].map((i) => (
@@ -2060,7 +2075,7 @@ export default function App() {
 
       {/* 首页 */}
       {phase === 'menu' && (
-        <div className={`absolute inset-0 z-40 flex overflow-y-auto bg-gradient-to-b from-black/55 via-transparent to-black/75 p-4 ${cardsPending ? 'intro-cards-pending' : ''}`}>
+        <div className={`absolute inset-0 z-40 flex panel-scroll bg-gradient-to-b from-black/55 via-transparent to-black/75 p-4 ${cardsPending ? 'intro-cards-pending' : ''}`}>
           <div className="fade-up m-auto w-full max-w-[560px] py-4 text-center">
             <p className="mb-3 text-[11px] tracking-[0.55em] text-red-300/70">{theme.name} · {theme.subtitle}</p>
             <h1
@@ -2458,7 +2473,7 @@ export default function App() {
       {/* 胜利结算（液态玻璃卡弹簧落位） */}
       {phase === 'win' && (
         <div className="absolute inset-0 z-40 flex items-center justify-center bg-[radial-gradient(ellipse_at_center,rgba(70,50,10,0.3),rgba(0,0,0,0.88)_75%)] p-4">
-          <div className="glass settle-spring max-h-[94dvh] w-full max-w-[440px] overflow-y-auto rounded-[28px] p-5 text-center">
+          <div className="glass settle-spring max-h-[94dvh] w-full max-w-[440px] panel-scroll rounded-[28px] p-5 text-center">
             <p className="text-xs tracking-[0.5em] text-amber-300/80">YOU ESCAPED</p>
             <h2 className="mt-1 text-5xl font-black tracking-[0.14em] text-amber-100 drop-shadow-[0_0_32px_rgba(251,191,36,0.55)]">
               逃出去了
@@ -2506,150 +2521,115 @@ export default function App() {
         </div>
       )}
 
-      {/* 联机大厅 */}
+      {/* 联机大厅：四角悬浮（无大遮罩面板，3D 站位全可见） */}
       {mpScreen === 'lobby' && (
         <div className="absolute inset-0 z-50 overflow-hidden bg-black" data-lobby="1">
-          {/* 3D 等候大厅站位（弧形站位+名牌+准备光环），UI 叠加其上 */}
           <LobbyScene players={players} />
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-40 bg-gradient-to-t from-black/85 to-transparent" />
-          <div className="glass fade-up absolute inset-x-3 bottom-3 max-h-[64dvh] overflow-y-auto rounded-[28px] p-5 text-center sm:inset-x-auto sm:right-4 sm:top-1/2 sm:bottom-auto sm:max-h-[94dvh] sm:w-[430px] sm:-translate-y-1/2 sm:p-6">
-            <p className="text-[11px] tracking-[0.45em] text-amber-200/70">联机大厅 · {players.length}/4 人</p>
-            <p className="mt-1.5 text-sm text-white/75">
-              地图：<span className={hosp ? 'font-bold text-emerald-300' : 'font-bold text-amber-300'}>{theme.name}</span>
-              <span className="text-white/45">（房主所选，全员同一张图）</span>
-            </p>
-            <div className="mx-auto mt-2.5 grid max-w-[400px] grid-cols-3 gap-2" role="radiogroup" aria-label="大厅选择地图">
-              {(['castle', 'hospital', 'school'] as MapId[]).map((id) => (
-                <button
-                  key={id}
-                  role="radio"
-                  aria-checked={mapId === id}
-                  disabled={!amHost}
-                  onClick={(e) => { e.currentTarget.blur(); selectLobbyMap(id); }}
-                  className={`glass-soft rounded-full px-2 py-2 text-[13px] active:scale-[0.98] disabled:opacity-60 ${
-                    mapId === id
-                      ? (id === 'hospital' ? 'text-emerald-100 ring-2 ring-emerald-300' : id === 'school' ? 'text-indigo-100 ring-2 ring-indigo-300' : 'text-amber-100 ring-2 ring-amber-300')
-                      : 'text-white/70 ring-1 ring-white/15'
-                  }`}
-                >
-                  {MAPS[id].name}
+          {/* 左上：房主开始+地图+难度 / 队员准备 */}
+          <div className="absolute left-3 top-3 flex max-w-[72vw] flex-col items-start gap-2">
+            <span className="glass-soft rounded-full px-3 py-1 text-[11px] tracking-[0.3em] text-amber-100/85">
+              联机大厅 · {players.length}/4 人
+            </span>
+            {amHost ? (
+              <>
+                <button onClick={(e) => { e.currentTarget.blur(); hostStart(); }}
+                  className="glass pulse-red rounded-full px-7 py-3 text-lg font-bold tracking-[0.25em] active:scale-[0.98]">
+                  开始游戏
                 </button>
-              ))}
-            </div>
-            {!amHost && (
-              <p className="mt-1 text-xs text-white/45">地图由房主决定</p>
-            )}
-            <p className="mt-1 text-sm text-white/75">
-              难度：<span className="font-bold text-red-300">{DIFFICULTY_LABEL[difficulty]}</span>
-              <span className="text-white/45">（房主决定，客人不能改）</span>
-            </p>
-            {sessionRef.current?.isHost && (
-              <div className="mx-auto mt-2.5 grid max-w-[360px] grid-cols-3 gap-2" role="radiogroup" aria-label="大厅选择难度">
-                {(['low', 'mid', 'high'] as Difficulty[]).map((d) => (
-                  <button
-                    key={d}
-                    role="radio"
-                    aria-checked={difficulty === d}
-                    onClick={(e) => { e.currentTarget.blur(); selectDifficulty(d); }}
-                    className={`glass-soft rounded-full px-2 py-2 text-[13px] active:scale-[0.98] ${
-                      difficulty === d ? 'text-red-100 ring-2 ring-red-300' : 'text-white/70 ring-1 ring-white/15'
-                    }`}
-                  >
-                    {DIFFICULTY_LABEL[d]}
-                  </button>
-                ))}
-              </div>
-            )}
-            <h2 className="mt-2 font-sans text-5xl font-black tabular-nums tracking-[0.18em] text-amber-50">{formatRoomCode(roomCode)}</h2>
-            <p className="mt-1 text-xs text-white/55">6 位数字房间码，把它或邀请链接发给朋友</p>
-            <div className="mx-auto mt-3 flex w-fit gap-2">
-              <button onClick={(e) => { e.currentTarget.blur(); void copyRoomCode(); }}
-                className="glass-soft rounded-full px-5 py-2.5 text-sm tracking-[0.2em] text-white/90 active:scale-[0.98]">
-                复制房间码
-              </button>
-              <button onClick={(e) => { e.currentTarget.blur(); void copyInvite(); }}
-                className="glass-soft rounded-full px-5 py-2.5 text-sm tracking-[0.2em] text-white/90 active:scale-[0.98]">
-                复制邀请链接
-              </button>
-            </div>
-            <div className="mt-5 space-y-1.5 text-left">
-              {players.map((p) => (
-                <div key={p.id} className="flex items-center gap-2.5 rounded-2xl bg-white/[0.04] px-4 py-2.5">
-                  <span className="inline-block h-3 w-3 shrink-0 rounded-full ring-2 ring-white/25"
-                    style={{ background: PLAYER_COLOR_CSS[p.color] }} />
-                  <span className="flex-1 truncate text-[15px] text-white/90">
-                    {p.name}
-                    {sessionRef.current?.myId === p.id && <span className="text-white/45">（你）</span>}
-                  </span>
-                  {p.ready
-                    ? <span className="rounded-full bg-emerald-950/70 px-2.5 py-0.5 text-xs font-bold text-emerald-200 ring-1 ring-emerald-400/60">已准备</span>
-                    : <span className="rounded-full bg-white/5 px-2.5 py-0.5 text-xs text-white/45 ring-1 ring-white/15">未准备</span>}
-                  {p.host && <span className="rounded-full bg-amber-950/70 px-2.5 py-0.5 text-xs text-amber-200 ring-1 ring-amber-500/40">👑 房主</span>}
+                <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="大厅选择地图">
+                  {(['castle', 'hospital', 'school'] as MapId[]).map((id) => (
+                    <button key={id} role="radio" aria-checked={mapId === id}
+                      onClick={(e) => { e.currentTarget.blur(); selectLobbyMap(id); }}
+                      className={`glass-soft rounded-full px-3 py-1.5 text-[12px] active:scale-[0.98] ${
+                        mapId === id ? 'text-white ring-2 ring-amber-300' : 'text-white/65 ring-1 ring-white/15'}`}>
+                      {MAPS[id].name}
+                    </button>
+                  ))}
                 </div>
-              ))}
-              {players.length < 2 && (
-                <p className="pt-1 text-center text-xs text-white/45">等待队友加入…（2–4 人）</p>
-              )}
-            </div>
-            <div className="mt-4 flex items-center gap-2">
-              <input
-                value={nickname}
-                maxLength={12}
-                aria-label="大厅昵称"
-                data-lobby-nickname
-                onChange={(e) => {
-                  const v = e.target.value.slice(0, 12);
-                  setNickname(v);
-                  const clean = v.trim();
-                  if (clean) {
-                    try { localStorage.setItem('castle-nickname', clean); } catch { /* ignore */ }
-                    sessionRef.current?.setName(clean);
-                  }
-                }}
-                className="min-w-0 flex-1 rounded-full bg-white/[0.06] px-4 py-2.5 text-center text-[15px] text-white ring-1 ring-white/25 outline-none focus:ring-emerald-300/70"
-                placeholder="昵称"
-              />
-              <button
-                data-lobby-ready
-                aria-pressed={!!players.find((p) => p.id === sessionRef.current?.myId)?.ready}
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  const me = playersRef.current.find((p) => p.id === sessionRef.current?.myId);
-                  sessionRef.current?.setReady(!me?.ready);
-                }}
-                className={`shrink-0 rounded-full px-5 py-2.5 text-[15px] font-bold tracking-[0.2em] active:scale-[0.98] ${
-                  players.find((p) => p.id === sessionRef.current?.myId)?.ready
-                    ? 'bg-emerald-500/80 text-white ring-2 ring-emerald-200'
-                    : 'glass-soft text-emerald-100 ring-1 ring-emerald-300/50'
-                }`}
-              >
-                {players.find((p) => p.id === sessionRef.current?.myId)?.ready ? '✓ 已准备' : '准备'}
-              </button>
-            </div>
-            {sessionRef.current?.isHost ? (
-              <button onClick={(e) => { e.currentTarget.blur(); hostStart(); }}
-                className="glass pulse-red mt-6 w-full rounded-full py-4 text-xl font-bold tracking-[0.3em] active:scale-[0.98]">
-                开始游戏
-              </button>
+                <div className="flex gap-1.5" role="radiogroup" aria-label="大厅选择难度">
+                  {(['low', 'mid', 'high'] as Difficulty[]).map((d) => (
+                    <button key={d} role="radio" aria-checked={difficulty === d}
+                      onClick={(e) => { e.currentTarget.blur(); selectDifficulty(d); }}
+                      className={`glass-soft rounded-full px-3 py-1 text-[12px] active:scale-[0.98] ${
+                        difficulty === d ? 'text-red-100 ring-2 ring-red-300' : 'text-white/65 ring-1 ring-white/15'}`}>
+                      {DIFFICULTY_LABEL[d]}
+                    </button>
+                  ))}
+                </div>
+              </>
             ) : (
-              <p className="mt-6 animate-pulse py-2 text-[15px] tracking-[0.25em] text-white/70">等待房主开始…</p>
+              <>
+                <button data-lobby-ready
+                  aria-pressed={!!players.find((p) => p.id === sessionRef.current?.myId)?.ready}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    const me = playersRef.current.find((p) => p.id === sessionRef.current?.myId);
+                    sessionRef.current?.setReady(!me?.ready);
+                  }}
+                  className={`rounded-full px-7 py-3 text-lg font-bold tracking-[0.25em] active:scale-[0.98] ${
+                    players.find((p) => p.id === sessionRef.current?.myId)?.ready
+                      ? 'bg-emerald-500/85 text-white ring-2 ring-emerald-200'
+                      : 'glass-soft text-emerald-100 ring-1 ring-emerald-300/50'}`}>
+                  {players.find((p) => p.id === sessionRef.current?.myId)?.ready ? '取消准备' : '准备'}
+                </button>
+                <span className="glass-soft rounded-full px-3 py-1 text-[12px] text-white/75">
+                  {theme.name} · {DIFFICULTY_LABEL[difficulty]}（房主所选）
+                </span>
+                <span className="animate-pulse px-1 text-[12px] tracking-[0.2em] text-white/60">等待房主开始…</span>
+              </>
             )}
+            <input value={nickname} maxLength={12} aria-label="大厅昵称" data-lobby-nickname
+              onChange={(e) => {
+                const v = e.target.value.slice(0, 12);
+                setNickname(v);
+                const clean = v.trim();
+                if (clean) {
+                  try { localStorage.setItem('castle-nickname', clean); } catch { /* ignore */ }
+                  sessionRef.current?.setName(clean);
+                }
+              }}
+              className="glass-soft w-36 rounded-full px-4 py-2 text-center text-[14px] text-white outline-none ring-1 ring-white/25 focus:ring-emerald-300/70"
+              placeholder="昵称" />
+          </div>
+          {/* 右上：房间号复制（音乐开关在其下方错开） */}
+          <button onClick={(e) => { e.currentTarget.blur(); void copyRoomCode(); }}
+            aria-label="复制房间号"
+            className="glass absolute right-3 top-3 rounded-2xl px-4 py-2 text-right active:scale-[0.98]">
+            <span className="block text-[10px] tracking-[0.35em] text-amber-200/70">房间号 · 点按复制</span>
+            <span className="font-sans text-2xl font-black tabular-nums tracking-[0.15em] text-amber-50">
+              {formatRoomCode(roomCode)}
+            </span>
+          </button>
+          {/* 底部精简：离开 + 复制邀请链接 */}
+          <div className="absolute inset-x-0 bottom-3 flex items-center justify-center gap-2 px-3">
             <button onClick={(e) => { e.currentTarget.blur(); leaveRoom(); }}
-              className="glass-soft mt-3 w-full rounded-full py-3 text-[15px] tracking-[0.2em] text-white/85 active:scale-[0.98]">
+              className="glass-soft rounded-full px-5 py-2.5 text-sm tracking-[0.2em] text-white/85 active:scale-[0.98]">
               离开房间
             </button>
-            {mpStatus && <p className="mt-3 text-xs leading-5 text-amber-100/75">{mpStatus}</p>}
-            <p className="mt-1 text-xs leading-5 text-white/40">
-              信令走本站域名中转，游戏数据 WebRTC 直连；打洞失败时可用手动邀请码
-            </p>
+            <button onClick={(e) => { e.currentTarget.blur(); void copyInvite(); }}
+              className="glass-soft rounded-full px-5 py-2.5 text-sm tracking-[0.2em] text-white/90 active:scale-[0.98]">
+              复制邀请链接
+            </button>
           </div>
+          {players.length < 2 && (
+            <p className="pointer-events-none absolute inset-x-0 bottom-16 text-center text-xs text-white/50">
+              等待队友加入…（2–4 人）
+            </p>
+          )}
+          {mpStatus && (
+            <p className="pointer-events-none absolute inset-x-0 bottom-24 px-6 text-center text-xs text-amber-100/80">{mpStatus}</p>
+          )}
         </div>
       )}
 
       {/* 基础设置面板（开始界面/暂停均可打开；打开期间游戏输入挂起） */}
       {showSettings && (
-        <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-          <div className="glass fade-up max-h-[92dvh] w-full max-w-[430px] overflow-y-auto rounded-[28px] p-6">
+        <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+          onPointerDown={(e) => { if (e.target === e.currentTarget) setShowSettings(false); }}>
+          <div className="glass fade-up relative max-h-[92dvh] w-full max-w-[430px] panel-scroll rounded-[28px] p-6">
+            <button aria-label="关闭" data-close-x="1"
+              onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); setShowSettings(false); }}
+              className="glass-soft sticky top-0 z-10 float-right flex h-10 w-10 items-center justify-center rounded-full text-lg text-white/90 active:scale-95">✕</button>
             <h2 className="text-center text-2xl font-bold tracking-[0.3em] text-red-50">基础设置</h2>
             <p className="mt-2 text-center text-xs leading-5 text-white/55">
               点某个键位，再按下新键即可改绑（Esc 取消）。

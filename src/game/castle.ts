@@ -109,6 +109,8 @@ export interface PuzzleData {
   stairDoorIds: { floor: number; id: number }[]; // 各层楼梯铁门
   uvDigitsMat: THREE.MeshBasicMaterial; // UV 荧光数字（engine 按 UV 模式/距离改 opacity，贴图按种子重绘）
   uvDigitsCanvas: HTMLCanvasElement;
+  uvChemMat?: THREE.MeshBasicMaterial;
+  uvChemCanvas?: HTMLCanvasElement;
   sideDoorColliders: Collider[]; // 1F 通往操场侧门碰撞（解锁后 engine 移除）
   sideDoorLeaves: THREE.Group[]; // 侧门门扇（解锁后旋转打开）
   gatePos: THREE.Vector3; // 操场中央铁门

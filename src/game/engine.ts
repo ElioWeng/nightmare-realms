@@ -16,6 +16,11 @@ import {
   emptyPuzzle, journalEntries, puzzleCodes, puzzleObjective,
   type JournalEntry, type PuzzleCodes, type PuzzleFlags,
 } from './puzzle';
+import {
+  CASTLE_POINTS, HOSPITAL_POINTS, RELICS, RELIC_SPOTS, castleJournal, castleObjective,
+  emptyCastleQuest, emptyHospitalQuest, hospitalJournal, hospitalObjective, relicLayout,
+  type QuestPoint,
+} from './quest';
 
 export type NetRole = 'solo' | 'host' | 'guest';
 export type { Difficulty };
@@ -67,7 +72,7 @@ export interface HudState {
     hasUv: boolean;
     uvOn: boolean;
     items: string[];
-    pad: '' | 'fuse' | 'safe' | 'gate';
+    pad: '' | 'fuse' | 'safe' | 'chem' | 'lock501' | 'gate';
     gateProgress: number;
     gateOpen: boolean;
     enraged: boolean;
@@ -352,10 +357,11 @@ export class Game {
   private puzzle: PuzzleFlags = emptyPuzzle();
   private codes: PuzzleCodes = puzzleCodes(1);
   private uvOn = false;
-  private puzzlePad: '' | 'fuse' | 'safe' | 'gate' = '';
+  private puzzlePad: '' | 'fuse' | 'safe' | 'chem' | 'lock501' | 'gate' = '';
   private switchProgress = 0;
   private switchUnlocked = false;
   private alarmT = 0;
+  private ghostWasActive = false;
   private alarmAt = new THREE.Vector3();
   private escapedExit = '';
   private escapedMap = new Map<string, string>();
@@ -562,8 +568,12 @@ export class Game {
       const dy = Math.max(c.min.y - this.player.y, 0, this.player.y - c.max.y);
       // 新古堡层高 5.4 且外前庭要仰视塔楼/钟楼：垂直剔除放宽到整栋高度（医院 6.4 不变）
       // 学校 5 层 20m：中庭仰视立面全可见，垂直剔除放宽到整栋（原 9 只剩 2 层，Ma 12-24 录屏）
-      c.obj.visible = dy <= (this.mapId === 'hospital' ? 6.4 : 22)
-        && dh <= (this.mapId === 'castle' ? 46 : this.mapId === 'school' ? 42 : 38);
+      const inCourtyard = this.mapId === 'school'
+        && Math.abs(this.player.x) < 20 && this.player.z > -8 && this.player.z < 16;
+      const dyMax = this.mapId === 'hospital' ? 6.4
+        : this.mapId === 'school' ? (inCourtyard ? 22 : 8.5) : 22;
+      const dhMax = this.mapId === 'castle' ? 46 : this.mapId === 'school' ? 30 : 38;
+      c.obj.visible = dy <= dyMax && dh <= dhMax;
     }
   }
 
@@ -851,9 +861,17 @@ export class Game {
       ? floors.slice(0, DIFFICULTY_GHOSTS[this.difficulty])
       : floors.slice(0, DIFFICULTY_GHOSTS[this.difficulty]);
     for (const floor of ghostFloors) { // 楼层分散：2只不同层/3只各一层
-      const pool = this.castle.ghostSpawns.filter((c) => c.floor === floor
-        && (this.mapId !== 'school'
-          || /^(101|102|104|204|207) /.test(c.room))); // 学校解谜：女鬼藏在节点房间，解锁后推门出来
+      // 学校解谜：女鬼生在开放走廊/中庭巡逻（旧版生在锁死节点房，听声挤锁门穿模）
+      // 合闸前女鬼全停 2F 走廊藏匿（1F 无怪）；合闸警报后才下 1F
+      const schoolOpen: GhostSpawnCandidate[] = [
+        { x: -14, y: this.floorH, z: -9.7, floor: 1, room: '2F北走廊西' },
+        { x: 14, y: this.floorH, z: -9.7, floor: 1, room: '2F北走廊东' },
+        { x: -21.5, y: this.floorH, z: 0, floor: 1, room: '2F西翼走廊' },
+        { x: 21.5, y: this.floorH, z: 0, floor: 1, room: '2F东翼走廊' },
+      ];
+      const pool = this.mapId === 'school'
+        ? schoolOpen
+        : this.castle.ghostSpawns.filter((c) => c.floor === floor);
       // 候选池兜底（理论上每层都有上百个点；为空时退回旧固定点保证能开局）
       const fallback: GhostSpawnCandidate = this.mapId === 'castle'
         ? { x: 0, y: floor * this.floorH, z: -8, floor, room: '兜底点' } // 宴会/议事/天文中央
@@ -1833,7 +1851,7 @@ export class Game {
       monster: (() => { const g = this.nearestGhost(); return [g.pos.x, g.pos.y, g.pos.z]; })(),
       monsterState: this.worstGhostState(),
       monsterAlert: Math.max(...this.ghosts.map((g) => g.alert)),
-      ghosts: this.ghosts.map((g) => ({
+      ghosts: (this.ghostActive() ? this.ghosts : []).map((g) => ({
         pos: [g.pos.x, g.pos.y, g.pos.z], yaw: g.yaw, state: g.state, alert: g.alert,
         homeFloor: g.homeFloor, spawnRoom: g.spawnRoom,
       })),
@@ -2117,6 +2135,7 @@ export class Game {
     const ward = this.currentInteractable(true);
     const doorPriority = target?.kind === 'roomdoor' && !this.roomDoorOpen(target.id)
       && target.d < (ward?.d ?? 99) + 0.6; // 关着的门挡路时先开门，别被旁边衣柜抢交互
+    // currentInteractable 已取最近者：target 是 puzzle 点（501锁具等）时不被门抢
     if (!doorPriority && ward && ward.kind === 'wardrobe' && (!target || target.kind === 'door' || ward.d <= target.d + 0.25)) {
       const wardOpen = this.wardrobeState.get(ward.id)?.open;
       const keyInWard = this.castle.keys.find((k) => k.inWardrobe === ward.id && !k.taken);
@@ -2131,8 +2150,13 @@ export class Game {
     }
     if (!target) return;
     if (target.kind === 'puzzle') {
-      const pt = this.castle.puzzle?.points[target.id];
-      if (pt) this.puzzleInteract(pt.id);
+      if (this.mapId === 'school') {
+        const pt = this.castle.puzzle?.points[target.id];
+        if (pt) this.puzzleInteract(pt.id);
+      } else {
+        const pt = this.questPoints()[target.id];
+        if (pt) this.questInteract(pt.id);
+      }
       return;
     }
     if (target.kind === 'roomdoor') { this.toggleRoomDoor(target.id); return; }
@@ -2400,7 +2424,346 @@ export class Game {
         : `正门被十把锁锁着，还差 ${left} 把钥匙`);
   }
 
-  // ---------------- 学校 5 节点解谜 ----------------
+  // ---------------- 古堡仪式 / 医院撤离 quest ----------------
+  castleQ = emptyCastleQuest();
+  hospQ = emptyHospitalQuest();
+  private questPropGroups = new Map<string, THREE.Group>();
+  private altarFlames: THREE.Mesh[] = [];
+
+  private questPoints(): QuestPoint[] {
+    return this.mapId === 'castle' ? CASTLE_POINTS : this.mapId === 'hospital' ? HOSPITAL_POINTS : [];
+  }
+
+  /** quest 道具模型（祭坛/遗物/医院道具，冷灰锈铁，无暖黄） */
+  private buildQuestProps() {
+    for (const g of this.questPropGroups.values()) this.castle.group.remove(g);
+    this.questPropGroups.clear();
+    this.altarFlames = [];
+    if (this.mapId === 'school') return;
+    const stone = new THREE.MeshStandardMaterial({ color: 0x565e64, roughness: 0.95 });
+    const rust = new THREE.MeshStandardMaterial({ color: 0x5a4636, roughness: 0.7, metalness: 0.55 });
+    const mk = (id: string, x: number, y: number, z: number, build: (g: THREE.Group) => void) => {
+      const g = new THREE.Group(); g.position.set(x, y, z); build(g);
+      this.castle.group.add(g); this.questPropGroups.set(id, g);
+    };
+    if (this.mapId === 'castle') {
+      mk('altar', 0, 0, -8, (g) => {
+        const base = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.8, 0.5, 8), stone);
+        base.position.y = 0.25; base.castShadow = true; g.add(base);
+        const top = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.3, 0.45, 8), stone);
+        top.position.y = 0.72; top.castShadow = true; g.add(top);
+        for (let i = 0; i < 4; i++) {
+          const a = (i / 4) * Math.PI * 2 + 0.4;
+          const flame = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.55, 8),
+            new THREE.MeshBasicMaterial({ color: 0x3a7aff, transparent: true, opacity: 0.85 }));
+          flame.position.set(Math.cos(a) * 0.75, 1.2, Math.sin(a) * 0.75);
+          flame.visible = false; g.add(flame); this.altarFlames.push(flame);
+        }
+      });
+      mk('stele', 0, 0, -10.5, (g) => {
+        const slab = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.9, 0.22), stone);
+        slab.position.y = 0.95; slab.rotation.x = -0.08; slab.castShadow = true; g.add(slab);
+      });
+      mk('lighter', 1.6, 0.95, -8, (g) => {
+        const body = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.14, 0.05), rust);
+        g.add(body);
+      });
+      // 石棺暗格（大厅两侧躲藏视觉，躲藏走现有衣柜系统旁）
+      for (const sx of [-6.5, 6.5]) {
+        mk(`coffin${sx}`, sx, 0, -8, (g) => {
+          const box = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.75, 2.4), stone);
+          box.position.y = 0.38; box.castShadow = true; g.add(box);
+          const lid = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.14, 2.5), stone);
+          lid.position.set(0.35, 0.82, 0); lid.rotation.z = 0.1; g.add(lid);
+        });
+      }
+      const layout = relicLayout(this.ghostSpawnSeed);
+      for (const l of layout) {
+        const spot = RELIC_SPOTS[l.spot];
+        const relic = RELICS[l.relic];
+        mk(spot.id, spot.x, spot.y, spot.z, (g) => {
+          const body = new THREE.Mesh(new THREE.OctahedronGeometry(0.17),
+            new THREE.MeshStandardMaterial({ color: relic.color, roughness: 0.45, metalness: 0.6 }));
+          body.castShadow = true; g.add(body);
+          const glow = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 8),
+            new THREE.MeshBasicMaterial({ color: 0x7ab8ff }));
+          glow.position.y = 0.22; g.add(glow);
+        });
+      }
+      mk('castleGate', 0, 0, 24.2, (g) => {
+        for (const sx of [-1.7, 1.7]) {
+          const post = new THREE.Mesh(new THREE.BoxGeometry(0.35, 3.2, 0.35), stone);
+          post.position.set(sx, 1.6, 0); g.add(post);
+        }
+        for (let i = 0; i < 7; i++) {
+          const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 2.9, 6), rust);
+          bar.position.set(-1.4 + i * 0.47, 1.45, 0); g.add(bar);
+        }
+      });
+    } else {
+      const steel = new THREE.MeshStandardMaterial({ color: 0x4c565e, roughness: 0.55, metalness: 0.65 });
+      const mkBox = (id: string, x: number, y: number, z: number, w: number, h: number, d: number, mat = steel) =>
+        mk(id, x, y, z, (g) => {
+          const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+          m.position.y = h / 2; m.castShadow = true; g.add(m);
+        });
+      mkBox('guide', 0, 0, 0, 1.6, 1.05, 0.7);
+      mkBox('toolbox', 2.5, 0.75, 1.5, 0.55, 0.3, 0.35,
+        new THREE.MeshStandardMaterial({ color: 0x6a3a30, roughness: 0.6, metalness: 0.4 }));
+      mkBox('battery', -24, 0.45, -11.5, 0.6, 0.45, 0.4);
+      mkBox('generator', -19, 0, -11.5, 1.7, 1.25, 0.9);
+      mkBox('badge', -13, 0.85, 3.5, 0.22, 0.05, 0.32,
+        new THREE.MeshStandardMaterial({ color: 0xd8d4c4, roughness: 0.8 }));
+      mkBox('chip', 20, 4.85, -11.5, 0.3, 0.08, 0.22,
+        new THREE.MeshStandardMaterial({ color: 0x2a4a3a, roughness: 0.5 }));
+      mkBox('console', 0, 4, 0, 1.8, 1.1, 0.8);
+      mk('hospGate', 20, 0, 13.6, (g) => {
+        for (let i = 0; i < 6; i++) {
+          const slat = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.42, 0.08), steel);
+          slat.position.y = 0.25 + i * 0.45; g.add(slat);
+        }
+      });
+    }
+    this.applyQuestVisuals();
+  }
+
+  private applyQuestVisuals() {
+    if (this.mapId === 'castle') {
+      const q = this.castleQ;
+      const lighter = this.questPropGroups.get('lighter');
+      if (lighter) lighter.visible = !q.lighter;
+      for (const spot of RELIC_SPOTS) {
+        const g = this.questPropGroups.get(spot.id);
+        const idx = RELIC_SPOTS.indexOf(spot);
+        if (g) g.visible = !q.taken.includes(idx) && !q.purified.includes(idx);
+      }
+      this.altarFlames.forEach((fl, i) => { fl.visible = i < q.purified.length; });
+      this.allGhosts.forEach((g, i) => {
+        g.rig.group.visible = i < this.ghosts.length && this.ghostActive();
+      });
+    } else if (this.mapId === 'hospital') {
+      const q = this.hospQ;
+      const vis: Record<string, boolean> = {
+        toolbox: !q.toolbox, battery: !q.battery, badge: !q.badge, chip: !q.chip,
+      };
+      for (const [id, v] of Object.entries(vis)) {
+        const g = this.questPropGroups.get(id);
+        if (g) g.visible = v;
+      }
+      this.allGhosts.forEach((g, i) => {
+        g.rig.group.visible = i < this.ghosts.length && this.ghostActive();
+      });
+    }
+  }
+
+  private questPrompt(id: string): string {
+    if (this.mapId === 'castle') {
+      const q = this.castleQ;
+      if (id === 'stele') return '阅读祭坛石碑（四件真遗物特征）';
+      if (id === 'lighter') return q.lighter ? '仪式打火机已拿' : '拾取仪式打火机';
+      if (id === 'altar') {
+        if (q.purified.length >= 4) return '四件全净化——封印石门已开，冲外庭铁门';
+        if (q.carrying < 0) return `石雕祭坛（已净化 ${q.purified.length}/4，先搬一件遗物来）`;
+        if (!q.lighter) return '需要仪式打火机点火';
+        return '长按交互点火净化（3 秒，她不会停）';
+      }
+      if (id === 'castleGate') {
+        return q.purified.length >= 4
+          ? `长按交互推开外庭中央铁门（${Math.round(q.gateProgress * 100)}%）`
+          : '外庭中央铁门被封印锁死——先净化四件真遗物';
+      }
+      const idx = RELIC_SPOTS.findIndex((s) => s.id === id);
+      const layout = relicLayout(this.ghostSpawnSeed);
+      const relic = RELICS[layout.find((l) => l.spot === idx)?.relic ?? 0];
+      return q.carrying >= 0 ? `手里已携一件——先搬回祭坛（${relic.name}）`
+        : `拾取${relic.name}（${relic.feature}）`;
+    }
+    const q = this.hospQ;
+    switch (id) {
+      case 'guide': return '阅读导诊台疏散指引';
+      case 'toolbox': return q.toolbox ? '工具箱已拿' : '拿工具箱';
+      case 'battery': return q.battery ? '备用电池已拿' : q.toolbox ? '拿备用电池' : '备用电池（先拿工具箱）';
+      case 'generator': return q.power ? '发电机轰鸣中，基础电力已恢复'
+        : q.battery ? '交互装电池拉闸恢复电力' : '发电机没电——需要备用电池';
+      case 'badge': return q.badge ? '院长工牌已拿' : q.power ? '拿院长工牌' : '药房化验室断电锁着——先恢复电力';
+      case 'chip': return q.chip ? '主控芯片已拿' : q.badge ? '拔电梯主控芯片（监护仪会长鸣）' : 'ICU 刷卡门——需要院长工牌';
+      case 'console': return q.console_ ? '疏散程序已启动，后院逃生门解锁'
+        : q.chip ? '交互插芯片启动疏散程序' : '护士站控制台——需要主控芯片';
+      case 'hospGate': return q.console_
+        ? `刷工牌长按卷帘门（${Math.round(q.gateProgress * 100)}%）`
+        : '后院救护车铁门锁死——先启动疏散程序';
+      default: return '';
+    }
+  }
+
+  private questInteract(id: string) {
+    if (this.netRole === 'guest') this.cb.onPuzzleAction?.(`quest:${id}`);
+    else this.questAction(id, true);
+  }
+
+  questAction(id: string, byLocal = false): boolean {
+    if (this.phase !== 'playing') return false;
+    let changed = false;
+    const read = (title: string, text: string) => { if (byLocal) this.readingNote = { title, text }; };
+    const attract = (alert: number, toPlayer = true) => {
+      if (this.netRole === 'guest') return;
+      for (const g of this.ghosts) {
+        g.alert = Math.max(g.alert, alert);
+        g.lastKnown.copy(toPlayer ? this.player : new THREE.Vector3(0, 0, -8));
+        g.searching = false;
+        if (g.state === 'patrol') this.setMonsterState(g, 'alert');
+        this.pathTo(g, g.lastKnown.clone());
+      }
+    };
+    if (this.mapId === 'castle') {
+      const q = this.castleQ;
+      if (id === 'stele') {
+        if (!q.stele) { q.stele = true; changed = true; }
+        const e = castleJournal(q, this.ghostSpawnSeed).find((x) => x.id === 'stele')!;
+        read(e.title, e.text);
+      } else if (id === 'lighter' && !q.lighter) {
+        q.lighter = true; changed = true; this.audio.pickup();
+        this.showMessage('拿到仪式打火机——对照石碑特征找真遗物');
+      } else if (id.startsWith('relic')) {
+        const idx = RELIC_SPOTS.findIndex((s) => s.id === id);
+        if (idx >= 0 && q.carrying < 0 && !q.taken.includes(idx) && !q.purified.includes(idx)) {
+          q.carrying = idx; q.taken.push(idx); changed = true;
+          this.audio.pickup();
+          const layout = relicLayout(this.ghostSpawnSeed);
+          const relic = RELICS[layout.find((l) => l.spot === idx)?.relic ?? 0];
+          if (!q.awake) {
+            q.awake = true;
+            this.showMessage(`拿起${relic.name}——她醒了！三翼巡逻，搬回祭坛点火`);
+            attract(0.7);
+          } else this.showMessage(`携${relic.name}——一次一件，搬回祭坛长按点火`);
+        } else if (q.carrying >= 0) this.showMessage('手里已携一件——先搬回祭坛');
+      } else if (id === 'altar' || id === 'castleGate') {
+        this.showMessage(this.questPrompt(id));
+      }
+    } else if (this.mapId === 'hospital') {
+      const q = this.hospQ;
+      if (id === 'guide') {
+        if (!q.guide) { q.guide = true; changed = true; }
+        const e = hospitalJournal(q).find((x) => x.id === 'guide')!;
+        read(e.title, e.text);
+      } else if (id === 'toolbox' && !q.toolbox) {
+        q.toolbox = true; changed = true; this.audio.pickup();
+        this.showMessage('拿到工具箱——去 B1 太平间拿备用电池');
+      } else if (id === 'battery' && !q.battery && q.toolbox) {
+        q.battery = true; changed = true; this.audio.pickup();
+        this.showMessage('拿到备用电池——装发电机拉闸');
+      } else if (id === 'generator' && !q.power && q.battery) {
+        q.power = true; changed = true;
+        this.alarmT = Math.max(this.alarmT, 15);
+        this.audio.alarm(this.mapId);
+        this.showMessage('发电机轰鸣！基础电力恢复，药房/2F 解锁——她被惊动了');
+        attract(0.8);
+      } else if (id === 'badge' && !q.badge && q.power) {
+        q.badge = true; changed = true; this.audio.pickup();
+        this.showMessage('拿到院长工牌——刷卡上 2F ICU 取主控芯片');
+      } else if (id === 'chip' && !q.chip && q.badge) {
+        q.chip = true; changed = true;
+        this.alarmT = Math.max(this.alarmT, 12);
+        this.showMessage('拔下主控芯片——监护仪长鸣，她听见了！去护士站插芯片');
+        attract(0.95);
+      } else if (id === 'console' && !q.console_ && q.chip) {
+        q.console_ = true; changed = true;
+        this.alarmT = Math.max(this.alarmT, 45);
+        this.audio.alarm(this.mapId);
+        this.showMessage('疏散程序启动！冷红广播，她狂暴了——后院逃生门解锁，冲救护车铁门');
+        attract(1);
+      } else if (id === 'hospGate') {
+        this.showMessage(this.questPrompt(id));
+      } else {
+        this.showMessage(this.questPrompt(id));
+      }
+    }
+    if (changed) {
+      this.applyQuestVisuals();
+      if (this.netRole === 'host') this.cb.onPuzzleSync?.();
+    }
+    this.pushHud();
+    return changed;
+  }
+
+  /** 长按推进：祭坛净化 3s / 铁门卷帘 4s（不暂停，松手保留） */
+  private questHoldT = 0;
+  private updateQuest(dt: number) {
+    if (this.phase !== 'playing' || this.netRole === 'guest') return;
+    const near = (x: number, y: number, z: number, r: number) =>
+      Math.hypot(this.player.x - x, this.player.z - z) < r && Math.abs(this.player.y - y) < 2.2;
+    const holders = [{ pos: this.player, hold: this.reviveHoldLocal },
+      ...[...this.remotes.values()].filter((r) => r.hasState)
+        .map((r) => ({ pos: r.target, hold: r.reviveHold }))];
+    const anyHoldNear = (x: number, y: number, z: number, r: number) =>
+      holders.some((h) => h.hold && Math.hypot(h.pos.x - x, h.pos.z - z) < r && Math.abs(h.pos.y - y) < 2.2);
+    if (this.mapId === 'castle') {
+      const q = this.castleQ;
+      if (q.carrying >= 0 && q.lighter && anyHoldNear(0, 0, -8, 2.6)) {
+        this.questHoldT += dt;
+        if (this.questHoldT >= 3) {
+          this.questHoldT = 0;
+          const idx = q.carrying; q.carrying = -1;
+          const layout = relicLayout(this.ghostSpawnSeed);
+          const isTrue = layout.slice(0, 4).some((l) => l.spot === idx);
+          if (isTrue) {
+            q.purified.push(idx);
+            this.audio.pickup();
+            if (q.purified.length >= 4) {
+              this.alarmT = Math.max(this.alarmT, 45);
+              this.showMessage('四件全净化！封印石门开——她狂暴了，冲外庭中央铁门！');
+            } else {
+              this.showMessage(`净化成功（${q.purified.length}/4）——幽蓝火焰燃起，她嘶吼着冲回中轴，快躲石棺暗格`);
+            }
+            for (const g of this.ghosts) {
+              g.alert = 1; g.lastKnown.set(0, 0, -8); g.searching = false;
+              if (g.state === 'patrol') this.setMonsterState(g, 'alert');
+              this.pathTo(g, new THREE.Vector3(0, 0, -8));
+            }
+          } else {
+            // 假物焚毁（留在 taken 里不再出现，不计净化数）
+            this.alarmT = Math.max(this.alarmT, 20);
+            this.audio.alarm(this.mapId);
+            this.showMessage('假物！红光警报——她被引向中轴了，快躲');
+            for (const g of this.ghosts) {
+              g.alert = 1; g.lastKnown.set(0, 0, -8); g.searching = false;
+              if (g.state === 'patrol') this.setMonsterState(g, 'alert');
+              this.pathTo(g, new THREE.Vector3(0, 0, -8));
+            }
+          }
+          this.applyQuestVisuals();
+          if (this.netRole === 'host') this.cb.onPuzzleSync?.();
+          this.pushHud();
+        }
+      } else if (q.purified.length >= 4 && !q.gateOpen
+        && anyHoldNear(0, 0, 23.5, 3)) {
+        q.gateProgress = Math.min(1, q.gateProgress + dt / 4);
+        if (q.gateProgress >= 1) {
+          q.gateOpen = true;
+          this.escapedExit = '外庭中央铁门';
+          if (this.netRole === 'solo') this.forceWin();
+          else this.recordEscape(this.selfId, '外庭中央铁门');
+        }
+        if (this.netRole === 'host') this.cb.onPuzzleSync?.();
+        this.pushHud();
+      } else this.questHoldT = 0;
+    } else if (this.mapId === 'hospital') {
+      const q = this.hospQ;
+      if (q.console_ && !q.gateOpen && anyHoldNear(20, 0, 12.8, 3)) {
+        q.gateProgress = Math.min(1, q.gateProgress + dt / 4);
+        if (q.gateProgress >= 1) {
+          q.gateOpen = true;
+          this.escapedExit = '后院救护车铁门';
+          if (this.netRole === 'solo') this.forceWin();
+          else this.recordEscape(this.selfId, '后院救护车铁门');
+        }
+        if (this.netRole === 'host') this.cb.onPuzzleSync?.();
+        this.pushHud();
+      }
+    }
+  }
+
+  // ---------------- 学校 11 步解谜 ----------------
   /** 门是否锁定（学校解谜递进；古堡/医院永不锁） */
   doorLocked(id: number): boolean {
     if (this.mapId !== 'school' || !this.castle.puzzle) return false;
@@ -2413,12 +2776,20 @@ export class Game {
       if (code === '102') return !f.uv;
       if (code === '104') return !f.fuse;
       if (code === '204' || code === '207') return !f.power;
-      return true; // 其余教室/功能室全程上锁
+      if (code === '305') return !f.safe204; // 刷 3F 门禁卡
+      if (code === '402') return !f.pry; // 撬棍破门后解锁
+      if (code === '501') return !f.principal; // 输 5F 锁具密码
+      return false; // 无关教室/功能室不上锁，可正常开关探索（无关键道具）
     }
     for (const sd of pz.stairDoorIds) {
-      if (sd.id === id) return sd.floor >= 2 || !f.power; // 2F 门禁合闸后解锁，3F+ 封死
+      if (sd.id === id) {
+        if (sd.floor <= 1) return !f.power; // 合闸解锁 2F
+        if (sd.floor === 2) return !f.safe204; // 门禁卡解锁 3F
+        if (sd.floor === 3) return !f.chem; // 4F 钥匙解锁 4F
+        return !f.broadcast; // 录音日志后解锁 5F
+      }
     }
-    return true; // 厕所等其余门上锁（躲藏用走廊储物柜/讲台）
+    return false; // 厕所等其余门不上锁
   }
 
   private doorLockReason(id: number): string {
@@ -2430,10 +2801,13 @@ export class Game {
       if (code === '102') return '102 档案室锁着——需要 UV 紫光灯';
       if (code === '104') return '104 配电房断电门禁——先拿到保险丝';
       if (code === '204' || code === '207') return '2F 门禁断电锁死——先去 104 合闸';
+      if (code === '305') return '305 实验室刷卡门——需要 3F 门禁卡（204 保险箱）';
+      if (code === '402') return '402 广播室被木板钉死——需要撬棍（305 危化品柜）';
+      if (code === '501') return '501 校长室锁具——交互门旁密码锁（密码在 402 录音日志）';
       return `${code} 挂着锁，推不开`;
     }
     const sd = pz.stairDoorIds.find((x) => x.id === id);
-    if (sd) return sd.floor >= 2 ? '楼梯铁门焊死了，上不去' : '楼梯门禁断电锁死——先去 104 合闸';
+    if (sd) return sd.floor <= 1 ? '楼梯门禁断电锁死——先去 104 合闸' : sd.floor === 2 ? '3F 门禁——需要门禁卡（204 保险箱）' : sd.floor === 3 ? '4F 铁门——需要 4F 钥匙（305 危化品柜）' : '5F 铁门——先去 402 广播室听录音日志';
     return '锁着，推不开';
   }
 
@@ -2452,6 +2826,19 @@ export class Game {
     ctx.font = '34px sans-serif';
     ctx.fillText('前 两 位', 256, 215);
     if (pz.uvDigitsMat.map) pz.uvDigitsMat.map.needsUpdate = true;
+    if (pz.uvChemCanvas && pz.uvChemMat) {
+      const c2 = pz.uvChemCanvas.getContext('2d');
+      if (c2) {
+        c2.clearRect(0, 0, 512, 256);
+        c2.fillStyle = 'rgba(190,150,255,0.95)';
+        c2.font = 'bold 130px sans-serif'; c2.textAlign = 'center';
+        c2.shadowColor = 'rgba(150,90,255,0.9)'; c2.shadowBlur = 26;
+        c2.fillText(this.codes.chem, 256, 150);
+        c2.font = '34px sans-serif';
+        c2.fillText('危 化 品 编 号', 256, 215);
+        if (pz.uvChemMat.map) pz.uvChemMat.map.needsUpdate = true;
+      }
+    }
   }
 
   /** 解谜视觉状态：挂锁显隐、道具显隐、侧门/铁门碰撞与门扇、应急灯 */
@@ -2462,6 +2849,9 @@ export class Game {
     for (const d of this.castle.roomDoors) {
       if (d.lockMesh) d.lockMesh.visible = this.doorLocked(d.id);
     }
+    this.allGhosts.forEach((g, i) => {
+      g.rig.group.visible = i < this.ghosts.length && this.ghostActive();
+    });
     if (pz.propGroups.uvLamp) pz.propGroups.uvLamp.visible = !f.uv;
     const ensureCollider = (col: CastleData['colliders'][number], present: boolean) => {
       const idx = this.castle.colliders.indexOf(col);
@@ -2482,6 +2872,19 @@ export class Game {
     if (f.power && this.alarmT <= 0) {
       for (const mat of this.castle.alarmMats ?? []) mat.emissiveIntensity = 0.75; // 应急灯常亮
     }
+    if (f.power && !this.ghostWasActive) {
+      this.ghostWasActive = true;
+      if (this.netRole !== 'guest') {
+        for (const g of this.ghosts) {
+          g.homeFloor = 0;
+          g.alert = Math.max(g.alert, 0.5);
+          g.lastKnown.set(25, 0, -14); // 警报引向 1F 配电房方向
+          this.setMonsterState(g, 'alert');
+          this.pathTo(g, g.lastKnown);
+        }
+      }
+    }
+    if (!f.power) this.ghostWasActive = false;
   }
 
   toggleUv() {
@@ -2504,7 +2907,17 @@ export class Game {
       case 'powerPanel': return f.power ? '配电柜已合闸，应急灯亮着'
         : f.fuse ? '交互装上保险丝并合闸' : '配电柜缺一根保险丝';
       case 'medicalRecord': return f.medical ? '再看病历单' : '翻找病历单（她不会停）';
-      case 'safe': return f.tape ? '保险箱空了' : '交互输入保险箱密码（输码时她不会停）';
+      case 'safe': return f.safe204 ? '保险箱空了' : '交互输入保险箱密码（输码时她不会停）';
+      case 'uvWall305': return f.chemSeen ? '隐藏编号已记进线索本'
+        : this.uvOn ? '交互记录隐藏编号' : '柜门好像有编号——切 UV 紫光照照';
+      case 'chemCabinet': return f.chem ? '危化品柜空了'
+        : !f.chemSeen ? (this.uvOn ? '交互记录柜门隐藏编号' : '柜门好像有编号——切 UV 紫光照照')
+        : '交互输入危化品柜编号密码';
+      case 'pry402': return f.pry ? '402 广播室已撬开'
+        : f.chem ? '交互用撬棍破门（响声会引她）' : '402 门被木板钉死——需要撬棍';
+      case 'broadcastLog': return f.broadcast ? '再听录音日志' : '播放录音日志（她不会停）';
+      case 'lock501': return f.principal ? '501 已解锁' : '交互输入 5F 锁具密码';
+      case 'secret501': return f.tape ? '暗格空了' : '打开校长室暗格';
       case 'gate': return f.gateOpen ? '铁门开了——冲出去！'
         : !f.tape ? '操场中央铁门——刷卡器红灯，需要解锁卡'
           : !f.gateCodeOk ? '交互刷卡并输入真相密码（她不会停）'
@@ -2517,11 +2930,21 @@ export class Game {
   private puzzleInteract(id: string) {
     const f = this.puzzle;
     if (id === 'fuseBox' && !f.fuse) { this.puzzlePad = 'fuse'; this.pushHud(); return; }
-    if (id === 'safe' && !f.tape) { this.puzzlePad = 'safe'; this.pushHud(); return; }
+    if (id === 'safe' && !f.safe204) { this.puzzlePad = 'safe'; this.pushHud(); return; }
+    if (id === 'chemCabinet' && !f.chem) {
+      if (!f.chemSeen && this.uvOn) {
+        if (this.netRole === 'guest') this.cb.onPuzzleAction?.('uvWall305');
+        else this.puzzleAction('uvWall305', undefined, true);
+        return;
+      }
+      if (!f.chemSeen) { this.showMessage('先切 UV 紫光照柜门看隐藏编号'); return; }
+      this.puzzlePad = 'chem'; this.pushHud(); return;
+    }
+    if (id === 'lock501' && !f.principal) { this.puzzlePad = 'lock501'; this.pushHud(); return; }
     if (id === 'gate' && f.tape && !f.gateCodeOk && !f.gateOpen) {
       this.puzzlePad = 'gate'; this.pushHud(); return;
     }
-    if (id === 'uvWall' && !this.uvOn) {
+    if ((id === 'uvWall' || id === 'uvWall305') && !this.uvOn) {
       this.showMessage(f.uv ? '先点「UV」切紫光模式再照墙' : '需要 UV 紫光灯');
       return;
     }
@@ -2545,6 +2968,7 @@ export class Game {
    * byLocal=false 时线索文本不弹给房主，只同步 flags，队友在自己线索本看。
    */
   puzzleAction(action: string, code?: string, byLocal = false): boolean {
+    if (action.startsWith('quest:')) return this.questAction(action.slice(6), byLocal);
     if (this.mapId !== 'school' || this.phase !== 'playing') return false;
     const f = this.puzzle;
     const read = (title: string, text: string) => {
@@ -2619,15 +3043,81 @@ export class Game {
         break;
       }
       case 'code:safe':
-        if (!f.tape && code === this.codes.date) {
-          f.tape = true; changed = true;
+        if (!f.safe204 && code === this.codes.date) {
+          f.safe204 = true; changed = true;
           this.audio.pickup();
-          const e = journalEntries(f, this.codes).find((x) => x.id === 'tape')!;
+          const e = journalEntries(f, this.codes).find((x) => x.id === 'safe204')!;
           read(e.title, e.text);
-          this.showMessage('保险箱开了：真相录音带+大门解锁卡——1F 侧门去操场');
-        } else if (!f.tape) {
+          this.showMessage('保险箱开了：3F 门禁卡+残缺校报——刷卡上 3F 去 305 实验室');
+        } else if (!f.safe204) {
           this.audio.lockedDoor();
           this.showMessage('密码不对——去 207 校医室翻病历单');
+        }
+        break;
+      case 'uvWall305':
+        if (f.uv && !f.chemSeen) {
+          f.chemSeen = true; changed = true;
+          this.showMessage(`紫光下浮出编号「${this.codes.chem}」——记进线索本`);
+        }
+        break;
+      case 'code:chem':
+        if (!f.chem && code === this.codes.chem) {
+          f.chem = true; changed = true;
+          this.audio.pickup();
+          this.showMessage('危化品柜开了：4F 钥匙+撬棍——上 4F 撬 402 广播室');
+        } else if (!f.chem) {
+          this.audio.lockedDoor();
+          this.showMessage('编号不对——切 UV 照 305 柜门看隐藏编号');
+        }
+        break;
+      case 'pry402':
+        if (!f.pry && f.chem) {
+          f.pry = true; changed = true;
+          this.alarmT = Math.max(this.alarmT, 12);
+          this.alarmAt.copy(this.player);
+          this.showMessage('撬棍破开 402 木板门——响声引她了，快进去听录音日志');
+          if (this.netRole !== 'guest') {
+            for (const g of this.ghosts) {
+              g.alert = Math.max(g.alert, 0.8);
+              g.lastKnown.copy(this.player);
+              if (g.state === 'patrol') this.setMonsterState(g, 'alert');
+              this.pathTo(g, this.player.clone());
+            }
+          }
+        } else if (!f.pry) this.showMessage('门被木板钉死——需要撬棍（305 危化品柜）');
+        break;
+      case 'broadcastLog': {
+        if (!f.broadcast) { f.broadcast = true; changed = true; }
+        const e = journalEntries(f, this.codes).find((x) => x.id === 'broadcast')!;
+        read(e.title, e.text);
+        break;
+      }
+      case 'code:lock501':
+        if (!f.principal && code === this.codes.lock5) {
+          f.principal = true; changed = true;
+          this.showMessage('501 校长室解锁——暗格在里面');
+        } else if (!f.principal) {
+          this.audio.lockedDoor();
+          this.showMessage('锁具密码不对——去 402 广播室听录音日志');
+        }
+        break;
+      case 'secret501':
+        if (!f.tape && f.principal) {
+          f.tape = true; changed = true;
+          this.audio.pickup();
+          this.alarmT = Math.max(this.alarmT, 20);
+          const e = journalEntries(f, this.codes).find((x) => x.id === 'tape')!;
+          read(e.title, e.text);
+          this.showMessage('真相录音带+操场解锁卡——顶楼熄灯，她逼近了，逃回 1F！');
+          if (this.netRole !== 'guest') {
+            for (const g of this.ghosts) {
+              g.alert = 1;
+              g.lastKnown.copy(this.player);
+              g.searching = false;
+              if (g.state === 'patrol') this.setMonsterState(g, 'alert');
+              this.pathTo(g, this.player.clone());
+            }
+          }
         }
         break;
       case 'sideDoor':
@@ -2649,7 +3139,7 @@ export class Game {
           }
         } else if (!f.sideOpen) {
           this.audio.lockedDoor();
-          this.showMessage('侧门锁着——需要大门解锁卡（204 教务处保险箱）');
+          this.showMessage('侧门锁着——需要操场解锁卡（501 校长室暗格）');
         }
         break;
       case 'code:gate':
@@ -2672,11 +3162,16 @@ export class Game {
     return changed;
   }
 
-  getPuzzleSync(): PuzzleFlags { return { ...this.puzzle }; }
+  getPuzzleSync(): PuzzleFlags {
+    return { ...this.puzzle, qcastle: this.castleQ, qhosp: this.hospQ } as PuzzleFlags;
+  }
 
   /** 客人应用房主解谜状态广播（线索本/门锁/道具全员一致） */
   applyPuzzleSync(flags: PuzzleFlags) {
-    if (this.mapId !== 'school') return;
+    const ext = flags as PuzzleFlags & { qcastle?: ReturnType<typeof emptyCastleQuest>; qhosp?: ReturnType<typeof emptyHospitalQuest> };
+    if (ext.qcastle) this.castleQ = { ...emptyCastleQuest(), ...ext.qcastle };
+    if (ext.qhosp) this.hospQ = { ...emptyHospitalQuest(), ...ext.qhosp };
+    if (this.mapId !== 'school') { this.applyQuestVisuals(); this.pushHud(); return; }
     const prev = this.puzzle;
     this.puzzle = { ...flags };
     if (flags.sideOpen && !prev.sideOpen) {
@@ -2698,6 +3193,11 @@ export class Game {
     const dWall = Math.hypot(this.player.x + 10, this.player.z + 18.7);
     const targetOpacity = this.uvOn && f.uv && dWall < 7 && this.player.y < 2 ? 0.95 : 0;
     pz.uvDigitsMat.opacity += (targetOpacity - pz.uvDigitsMat.opacity) * Math.min(1, dt * 6);
+    if (pz.uvChemMat) {
+      const dChem = Math.hypot(this.player.x + 28.2, this.player.z + 3.7);
+      const tChem = this.uvOn && f.uv && dChem < 7 && Math.abs(this.player.y - 8) < 2 ? 0.95 : 0;
+      pz.uvChemMat.opacity += (tChem - pz.uvChemMat.opacity) * Math.min(1, dt * 6);
+    }
     // 铁门长按开门（4 秒，松手/离开保留进度，队友可接力）
     if (f.gateCodeOk && !f.gateOpen && this.netRole !== 'guest') {
       const holders: { pos: THREE.Vector3; hold: boolean }[] = [];
@@ -3063,11 +3563,19 @@ export class Game {
     this.pitch = 0;
     this.keysCollected = 0;
     this.puzzle = emptyPuzzle();
+    this.castleQ = emptyCastleQuest();
+    this.hospQ = emptyHospitalQuest();
+    this.questHoldT = 0;
     this.uvOn = false;
     this.puzzlePad = '';
     this.codes = puzzleCodes(ghostSpawnSeed);
     this.drawUvDigits();
     this.applyPuzzleVisuals();
+    this.buildQuestProps();
+    if (this.mapId !== 'school') {
+      // 新流替代捡钥匙：旧钥匙隐藏不拾取
+      for (const k of this.castle.keys) { k.taken = true; k.group.visible = false; }
+    }
     this.switchProgress = 0;
     this.switchUnlocked = false;
     this.alarmT = 0;
@@ -3114,7 +3622,7 @@ export class Game {
     for (const w of this.castle.wardrobes) { w.doorL.rotation.y = 0; w.doorR.rotation.y = 0; }
     this.roomDoorState.clear();
     for (const door of this.castle.roomDoors) {
-      if (this.mapId === 'school') { // 解谜：初始全关，锁定门挂锁
+      if (this.mapId === 'school' && this.doorLocked(door.id)) { // 解谜锁定门初始全关挂锁；无关门走随机开合
         this.roomDoorState.set(door.id, { open: false, anim: 0 });
         syncRoomDoorCollider(door, 0);
         door.pivot.rotation.y = door.pivot.userData.baseRy as number;
@@ -3207,6 +3715,17 @@ export class Game {
       consider('roomdoor', door.id,
         new THREE.Vector3(door.x, door.floor * this.floorH, door.z), 2.05);
     }
+    // 解谜点（501锁具/402撬门等贴门点）优先于房门本身
+    const puzzlePts = this.mapId === 'school'
+      ? (this.castle.puzzle?.points ?? []).map((pt) => ({ pos: pt.pos }))
+      : this.questPoints().map((pt) => ({ pos: new THREE.Vector3(pt.x, pt.y, pt.z) }));
+    puzzlePts.forEach((pt, i) => {
+      const d = Math.hypot(pt.pos.x - this.player.x, pt.pos.z - this.player.z);
+      if (d < 2.3 && Math.abs(pt.pos.y - this.player.y) < 2.2
+        && best?.kind === 'roomdoor' && d < best.d + 0.5) {
+        best = { kind: 'puzzle', id: i, d };
+      }
+    });
     consider('door', 0, this.castle.doorPos, 2.5);
     if (this.mapId === 'school' && this.castle.puzzle) {
       this.castle.puzzle.points.forEach((pt, i) => {
@@ -3215,8 +3734,9 @@ export class Game {
       });
       for (const se of this.castle.sideExits ?? []) consider('sideexit', se.id, se.pos, 2.3);
     } else {
-      for (const sp of this.castle.switchPoints ?? []) consider('switch', sp.id, sp.pos, 2.3);
-      for (const se of this.castle.sideExits ?? []) consider('sideexit', se.id, se.pos, 2.3);
+      this.questPoints().forEach((pt, i) => {
+        consider('puzzle', i, new THREE.Vector3(pt.x, pt.y, pt.z), 2.5);
+      });
     }
     return best;
   }
@@ -3271,8 +3791,13 @@ export class Game {
     if (!t) { this.prompt = ''; this.promptAction = ''; return; }
     this.promptAction = 'interact';
     if (t.kind === 'puzzle') {
-      const pt = this.castle.puzzle?.points[t.id];
-      this.prompt = pt ? this.puzzlePrompt(pt.id) : '';
+      if (this.mapId === 'school') {
+        const pt = this.castle.puzzle?.points[t.id];
+        this.prompt = pt ? this.puzzlePrompt(pt.id) : '';
+      } else {
+        const pt = this.questPoints()[t.id];
+        this.prompt = pt ? this.questPrompt(pt.id) : '';
+      }
     }
     else if (t.kind === 'key') this.prompt = `拾取${th.itemName}（${this.keysCollected}/${CASTLE.totalKeys}）`;
     else if (t.kind === 'note') this.prompt = `阅读${th.noteName}`;
@@ -3378,7 +3903,24 @@ export class Game {
         name: id === this.selfId ? '你' : (this.playerInfos.find((p) => p.id === id)?.name ?? '队友'),
         exit,
       })),
-      puzzle: this.mapId === 'school' ? {
+      puzzle: this.mapId !== 'school' ? {
+        objective: this.mapId === 'castle' ? castleObjective(this.castleQ) : hospitalObjective(this.hospQ),
+        journal: this.mapId === 'castle'
+          ? castleJournal(this.castleQ, this.ghostSpawnSeed) : hospitalJournal(this.hospQ),
+        hasUv: false,
+        uvOn: false,
+        items: this.mapId === 'castle'
+          ? [...(this.castleQ.lighter ? ['仪式打火机'] : []),
+             ...(this.castleQ.carrying >= 0 ? ['携遗物'] : [])]
+          : [...(this.hospQ.toolbox && !this.hospQ.power ? ['工具箱'] : []),
+             ...(this.hospQ.battery && !this.hospQ.power ? ['备用电池'] : []),
+             ...(this.hospQ.badge ? ['院长工牌'] : []),
+             ...(this.hospQ.chip && !this.hospQ.console_ ? ['主控芯片'] : [])],
+        pad: '' as const,
+        gateProgress: this.mapId === 'castle' ? this.castleQ.gateProgress : this.hospQ.gateProgress,
+        gateOpen: this.mapId === 'castle' ? this.castleQ.gateOpen : this.hospQ.gateOpen,
+        enraged: this.mapId === 'castle' ? this.castleQ.purified.length >= 4 : this.hospQ.console_,
+      } : {
         objective: puzzleObjective(this.puzzle),
         journal: journalEntries(this.puzzle, this.codes),
         hasUv: this.puzzle.uv,
@@ -3392,7 +3934,7 @@ export class Game {
         gateProgress: this.puzzle.gateProgress,
         gateOpen: this.puzzle.gateOpen,
         enraged: this.puzzle.sideOpen && !this.puzzle.gateOpen,
-      } : null,
+      },
     });
   }
 
@@ -3518,7 +4060,45 @@ export class Game {
   }
 
   /** 女鬼/远端玩家圆碰撞（防长发裙摆/模型穿墙穿家具）：与玩家同规则按脚高过滤 */
+  /** 点到锁定门门扇线段距离过近 = 挡（女鬼/寻路节点不得贴进锁门门框） */
+  private lockedDoorNear(x: number, z: number, feetY: number, r: number): boolean {
+    if (this.mapId !== 'school') return false;
+    for (const d of this.castle.roomDoors) {
+      if (!this.doorLocked(d.id)) continue;
+      if (Math.abs(feetY - d.floor * this.floorH) > 2) continue;
+      const tx = -d.nz, tz = d.nx, hw = d.width / 2;
+      const ax = d.x - tx * hw, az = d.z - tz * hw;
+      const bx = d.x + tx * hw, bz = d.z + tz * hw;
+      const abx = bx - ax, abz = bz - az;
+      const t = clamp(((x - ax) * abx + (z - az) * abz) / (abx * abx + abz * abz || 1), 0, 1);
+      const dx = x - (ax + abx * t), dz = z - (az + abz * t);
+      if (dx * dx + dz * dz < (r + 0.12) * (r + 0.12)) return true;
+    }
+    return false;
+  }
+
+  /** 线段是否穿过锁定门（寻路边禁用，巡逻/追击绕行或停门外） */
+  private crossesLockedDoor(ax: number, az: number, ay: number, bx: number, bz: number): boolean {
+    if (this.mapId !== 'school') return false;
+    const seg = (p1x: number, p1z: number, p2x: number, p2z: number,
+      p3x: number, p3z: number, p4x: number, p4z: number) => {
+      const d = (p2x - p1x) * (p4z - p3z) - (p2z - p1z) * (p4x - p3x);
+      if (Math.abs(d) < 1e-9) return false;
+      const t = ((p3x - p1x) * (p4z - p3z) - (p3z - p1z) * (p4x - p3x)) / d;
+      const u = ((p3x - p1x) * (p2z - p1z) - (p3z - p1z) * (p2x - p1x)) / d;
+      return t > 0.02 && t < 0.98 && u >= 0 && u <= 1;
+    };
+    for (const d of this.castle.roomDoors) {
+      if (!this.doorLocked(d.id)) continue;
+      if (Math.abs(ay - d.floor * this.floorH) > 2) continue;
+      const tx = -d.nz, tz = d.nx, hw = d.width / 2 + 0.1;
+      if (seg(ax, az, bx, bz, d.x - tx * hw, d.z - tz * hw, d.x + tx * hw, d.z + tz * hw)) return true;
+    }
+    return false;
+  }
+
   private circleCollides(x: number, z: number, feetY: number, r: number, minTop = 0.25): boolean {
+    if (this.lockedDoorNear(x, z, feetY, r)) return true;
     for (const c of this.castle.colliders) {
       if (c.tag === 'stairbody') continue; // 女鬼浮上楼梯，台阶实体不挡（防卡梯）
       if (c.maxY < feetY + minTop || c.minY > feetY + 1.9) continue;
@@ -4026,6 +4606,7 @@ export class Game {
       const a = nodes[cur];
       for (const next of this.castle.edges.get(cur) ?? []) {
         const b = nodes[next];
+        if (this.crossesLockedDoor(a.x, a.z, a.y, b.x, b.z)) continue; // 锁门不通，绕行/停门外
         const w = Math.hypot(b.x - a.x, b.z - a.z) + Math.abs(b.y - a.y) * 2
           + (next !== to && isBlocked(next) ? 9 : 0);
         const nd = best + w;
@@ -4189,7 +4770,15 @@ export class Game {
     return this.panTo(this.nearestGhost().pos);
   }
 
+  /** 学校合闸前女鬼藏匿不活动（1F 无怪）；合闸后激活 */
+  ghostActive(): boolean {
+    if (this.mapId === 'school') return this.puzzle.power;
+    if (this.mapId === 'castle') return this.castleQ.awake;
+    return this.hospQ.power;
+  }
+
   private updateGhost(g: Ghost, dt: number) {
+    if (!this.ghostActive()) { g.speedNow = 0; g.alert = 0; return; }
     // 感知目标：单人只有自己；联机房主感知所有玩家（自己+队友同步状态）
     // 锁定过期清理：赶到太晚放弃柜子，转搜查离开
     for (const [gg, until] of this.sawLocks) {
@@ -4355,8 +4944,10 @@ export class Game {
     // 贴脸前最后 2.2m 扑击加速（双臂抓向镜头），其余速度不变
     const pouncing = g.state === 'chase' && visibleTarget && !visibleTarget.hidden
       && visibleDist < 2.2;
-    const scaleMul = (this.mapId === 'castle' ? 1.22 : 1)
-      * (this.mapId === 'school' && this.puzzle.sideOpen && !this.puzzle.gateOpen ? 1.22 : 1); // 操场终局狂暴
+    const scaleMul = (this.mapId === 'castle'
+        ? 1.1 + this.castleQ.purified.length * 0.08 + (this.castleQ.purified.length >= 4 ? 0.22 : 0)
+        : this.mapId === 'hospital' && this.hospQ.console_ ? 1.22 : 1)
+      * (this.mapId === 'school' && this.puzzle.sideOpen && !this.puzzle.gateOpen ? 1.22 : 1);
     const speed = (g.state === 'chase'
       ? 3.5 * (1 + Math.min(0.1, 0.01 * k)) * (pouncing ? 1.38 : 1)
       : g.state === 'alert'
@@ -4518,7 +5109,7 @@ export class Game {
           1.8, -1.8, 2.25, -2.25, 2.7, -2.7, Math.PI];
         let moved = false;
         const tiers: [number, number][] = (g.stallT > 2.4 || g.floatT > 0)
-          ? [[0.3, 2.2]] : [[0.38, 0.25], [0.27, 0.25], [0.17, 0.25]]; // 浮升越过餐桌等低家具
+          ? [[0.3, 1.35]] : [[0.38, 0.25], [0.27, 0.25], [0.17, 0.25]]; // 浮升越过餐桌等低家具
         for (const [r, minTop] of tiers) {
           let bestScore = Infinity, bestX = 0, bestZ = 0;
           for (const ang of angles) {
@@ -5009,8 +5600,9 @@ export class Game {
         const maxCap = this.prMaxCap();
         let stage = this.qualityStage;
         if (this.qualityMode === 'max') { if (avg > 34 && stage < 6) stage++; }
-        else if (avg > 20 && stage < 6) stage++;
-        else if (avg < 10 && stage > 0) stage--;
+        else if (avg > 26 && stage < 6) stage = Math.min(6, stage + 2);
+        else if (avg > 17.5 && stage < 6) stage++;
+        else if (avg < 8 && stage > 0) stage--;
         if (stage !== this.qualityStage) {
           this.qualityStage = stage;
           this.applyQuality(maxCap);
@@ -5038,6 +5630,7 @@ export class Game {
         this.updateRevive(dt);
         this.updateSwitch(dt);
         this.updatePuzzle(dt);
+        this.updateQuest(dt);
         this.updateSurvival(dt);
       }
       const dist = this.monsterDist();

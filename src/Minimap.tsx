@@ -36,8 +36,11 @@ function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, data: Mini
   const ms = 1; // 新古堡真实坐标，不再缩放
   const halfW = hospital ? HOSPITAL.halfW : school ? SCHOOL.halfW : CASTLE_NEW.halfW;
   const halfD = hospital ? HOSPITAL.halfD : school ? SCHOOL.halfD : CASTLE_NEW.halfD;
-  const zMin = school ? -19 : -halfD; // 学校含操场 z[-19,56]
-  const MW = halfW * 2, MD = school ? 75 : halfD * 2;
+  // 学校小地图默认只框教学楼 z[-19,19]（操场占位大片黑已裁掉）；
+  // 玩家进操场或看大图时才展开到 z56
+  const showPlayground = school && (full || data.player.z > 16);
+  const zMin = school ? -19 : -halfD;
+  const MW = halfW * 2, MD = school ? (showPlayground ? 75 : 38) : halfD * 2;
   // 按缩放重绘（文字/线条/标记都重新画，不拉伸位图，放大不糊）
   const scale = Math.min((w - pad * 2) / MW, (h - pad * 2) / MD) * zoom;
   const ox = (w - MW * scale) / 2 + (opts.view?.tx ?? 0);
@@ -48,6 +51,18 @@ function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, data: Mini
   // 楼板底
   ctx.fillStyle = hospital ? 'rgba(13,24,20,0.88)' : school ? 'rgba(14,17,28,0.88)' : 'rgba(22,16,12,0.88)';
   ctx.fillRect(X(-halfW), Y(zMin), MW * scale, MD * scale);
+  if (showPlayground) { // 操场区底色+跑道圈，不再纯黑
+    ctx.fillStyle = 'rgba(46,52,58,0.55)';
+    ctx.fillRect(X(-22), Y(15), 44 * scale, 41 * scale);
+    ctx.strokeStyle = 'rgba(180,120,90,0.5)';
+    ctx.lineWidth = Math.max(1, 1.6 * scale);
+    ctx.strokeRect(X(-16), Y(22), 32 * scale, 28 * scale);
+    if (full) {
+      ctx.fillStyle = 'rgba(255,246,226,0.8)';
+      ctx.font = '600 11px sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText('操场', X(0), Y(26));
+    }
+  }
 
   // 房间轮廓
   for (const r of data.rooms) {

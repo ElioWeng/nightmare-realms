@@ -101,7 +101,7 @@ export const MAPS: Record<MapId, MapTheme> = {
     id: 'castle',
     name: '山字型中世纪古堡',
     subtitle: 'CASTLE ESCAPE · 68×48',
-    tagline: '护城河吊桥 · 四角塔楼梯+中央大楼梯 · 双庭院 · 10 把黄铜钥匙',
+    tagline: '仪式献祭驱魔 · 四件真遗物净化 · 冷灰石堡',
     itemName: '钥匙',
     itemUnit: '把',
     hideName: '衣柜',
@@ -112,16 +112,16 @@ export const MAPS: Record<MapId, MapTheme> = {
     hemiSky: 0x29363a, // 冷青天光
     hemiGround: 0x0a0906,
     hemiIntensity: 0.34, // 环境光略压暗（纹理本身已加重做旧，不靠全黑；看路找钥匙不受影响）
-    lampColor: 0xff9a3c,
-    lampIntensity: 5.6, // 烛光（decay=2 物理衰减校准，近处不过曝）
-    flashColor: 0xf0dfba,
+    lampColor: 0x9ab8c8, // 冷灰烛火残光（禁暖黄温馨）
+    lampIntensity: 4.2,
+    flashColor: 0xdcecf5, // 手电冷白
     floors: 3,
   },
   hospital: {
     id: 'hospital',
     name: '市立现代综合医院',
     subtitle: 'MUNICIPAL GENERAL HOSPITAL',
-    tagline: '废弃综合医院 · 三层四角楼梯 · 10 张门禁卡 · 荧光灯电流声',
+    tagline: '电力恢复急救撤离 · B1 发电机 · 后院救护车铁门',
     itemName: '门禁卡',
     itemUnit: '张',
     hideName: '更衣柜',
@@ -141,7 +141,7 @@ export const MAPS: Record<MapId, MapTheme> = {
     id: 'school',
     name: '午夜废弃学校',
     subtitle: 'MIDNIGHT ABANDONED SCHOOL',
-    tagline: 'U字形五层教学楼 · 5 节点找线索解谜 · 操场撤离',
+    tagline: 'U字形五层教学楼 · 11 步找线索解谜 · 操场撤离',
     itemName: '钥匙',
     itemUnit: '把',
     hideName: '储物柜',

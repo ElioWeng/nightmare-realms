@@ -32,8 +32,8 @@ const FLOOR_ROOMS: [string, string, string][][] = [
   [['201', '高一（1）班', 'classroom'], ['202', '高一（2）班', 'classroom'], ['203', '高一（3）班', 'classroom'], ['204', '教务处', 'office'],
    ['205', '高一（4）班', 'classroom'], ['206', '图书阅览室', 'library'], ['207', '校医室', 'medical'], ['208', '广播站', 'broadcast']],
   [['301', '高二（1）班', 'classroom'], ['302', '高二（2）班', 'classroom'], ['303', '高二（3）班', 'classroom'], ['304', '艺术教研室', 'office'],
-   ['305', '美术画室', 'art'], ['306', '画材储藏室', 'storage'], ['307', '音乐钢琴室', 'music'], ['308', '多媒体教室', 'computer']],
-  [['401', '高三（1）班', 'classroom'], ['402', '高三（2）班', 'classroom'], ['403', '化学实验室', 'lab'], ['404', '物理实验室', 'lab'],
+   ['305', '实验室', 'lab'], ['306', '画材储藏室', 'storage'], ['307', '音乐钢琴室', 'music'], ['308', '多媒体教室', 'computer']],
+  [['401', '高三（1）班', 'classroom'], ['402', '广播室', 'broadcast'], ['403', '化学实验室', 'lab'], ['404', '物理实验室', 'lab'],
    ['405', '生物实验室', 'lab'], ['406', '标本陈列室', 'specimen'], ['407', '微机室', 'computer'], ['408', '试剂储藏室', 'storage']],
   [['501', '校长室', 'principal'], ['502', '校史馆', 'history'], ['503', '心理辅导室', 'counsel'], ['504', '会议室', 'meeting'],
    ['505', '废弃旧教室', 'oldclass'], ['506', '杂物器材室', 'storage'], ['507', '天台通道', 'roofdoor'], ['508', '顶层电控室', 'electric']],
@@ -1486,18 +1486,66 @@ export function buildSchool(b: Builder): CastleData {
   });
   b.invisibleCollider(27, 28, -18.1, -17.3, 4, 5.2, 'wall');
 
+  // 11步链新道具：305危化品柜/402录音机/501暗格
+  mkProp('chemCabinet', -28.2, 8, -4, (g) => {
+    const cab = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.9, 0.6),
+      new THREE.MeshStandardMaterial({ color: 0x5a4a28, roughness: 0.5, metalness: 0.6 }));
+    cab.position.y = 0.95; cab.castShadow = true; g.add(cab);
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.18, 0.62),
+      new THREE.MeshStandardMaterial({ color: 0x8a6a1e, roughness: 0.6 }));
+    stripe.position.y = 1.55; g.add(stripe);
+  });
+  b.invisibleCollider(-28.8, -27.6, -4.4, -3.6, 8, 10, 'wall');
+  mkProp('broadcastLog', -10, 12.78, -16, (g) => {
+    const rec = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.18, 0.4),
+      new THREE.MeshStandardMaterial({ color: 0x2c3034, roughness: 0.45, metalness: 0.5 }));
+    g.add(rec);
+    const reel = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.03, 14),
+      new THREE.MeshStandardMaterial({ color: 0x9aa0a4, metalness: 0.8, roughness: 0.35 }));
+    reel.position.set(-0.13, 0.1, 0); g.add(reel);
+    const reel2 = reel.clone(); reel2.position.x = 0.13; g.add(reel2);
+  });
+  desk(-10, 12, -16, 0.15);
+  mkProp('secret501', -28, 16, -17.8, (g) => {
+    const boxMesh = new THREE.Mesh(new THREE.BoxGeometry(1.2, 1.5, 0.5),
+      new THREE.MeshStandardMaterial({ color: 0x3a3630, roughness: 0.7 }));
+    boxMesh.position.y = 0.75; boxMesh.castShadow = true; g.add(boxMesh);
+    const slot = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.08, 0.06),
+      new THREE.MeshStandardMaterial({ color: 0x14181c, roughness: 0.8 }));
+    slot.position.set(0, 1.1, 0.27); g.add(slot);
+  });
+  b.invisibleCollider(-28.7, -27.3, -18.1, -17.4, 16, 17.6, 'wall');
+  // 楼梯间冷灰喷漆楼层号（中央梯+两翼梯，每层）
+  for (let f = 0; f < FLOORS; f++) {
+    const cv = document.createElement('canvas'); cv.width = 256; cv.height = 256;
+    const cx = cv.getContext('2d')!;
+    cx.clearRect(0, 0, 256, 256);
+    cx.fillStyle = 'rgba(150,165,175,0.85)';
+    cx.font = '900 170px sans-serif'; cx.textAlign = 'center';
+    cx.fillText(`${f + 1}F`, 128, 185);
+    const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+    const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false });
+    for (const [px, pz, ry] of [[0, -18.7, 0], [-26.5, 14.7, Math.PI], [26.5, 14.7, Math.PI]] as const) {
+      const plane = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 1.6), mat);
+      plane.position.set(px, f * F + 2.1, pz); plane.rotation.y = ry;
+      b.group.add(plane);
+    }
+  }
+
   for (const d of roomDoors) {
     const lock = new THREE.Group();
-    lock.position.set(d.x + d.nx * 0.22, d.floor * F + 1.15, d.z + d.nz * 0.22);
+    lock.position.set(d.x + d.nx * 0.1, d.floor * F + 1.02, d.z + d.nz * 0.1);
     lock.rotation.y = Math.atan2(d.nx, d.nz);
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.24, 0.08),
-      new THREE.MeshStandardMaterial({ color: 0x8a743c, metalness: 0.8, roughness: 0.45 }));
-    lock.add(body);
-    const shackle = new THREE.Mesh(new THREE.TorusGeometry(0.085, 0.022, 6, 12, Math.PI),
-      new THREE.MeshStandardMaterial({ color: 0x9aa0a4, metalness: 0.85, roughness: 0.35 }));
-    shackle.position.y = 0.12; lock.add(shackle);
-    const chain = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.05, 0.04), darkMat);
-    chain.rotation.z = 0.5; chain.position.y = 0.18; lock.add(chain);
+    // 小挂锁（正常比例，贴门把手高度；旧版大黄块+斜链像穿模已去掉）
+    const haspMat = new THREE.MeshStandardMaterial({ color: 0x3c4145, metalness: 0.7, roughness: 0.55 });
+    const hasp = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.05, 0.02), haspMat);
+    hasp.position.set(0, 0.1, -0.03); lock.add(hasp); // 横门闩扣板
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.1, 0.04),
+      new THREE.MeshStandardMaterial({ color: 0x6e5c34, metalness: 0.75, roughness: 0.5 }));
+    body.position.y = -0.02; lock.add(body);
+    const shackle = new THREE.Mesh(new THREE.TorusGeometry(0.032, 0.009, 6, 12, Math.PI),
+      new THREE.MeshStandardMaterial({ color: 0x8b9094, metalness: 0.85, roughness: 0.4 }));
+    shackle.position.y = 0.03; lock.add(shackle);
     lock.visible = false;
     b.group.add(lock);
     d.lockMesh = lock;
@@ -1549,6 +1597,18 @@ export function buildSchool(b: Builder): CastleData {
       { floor: f, id: roomDoors[base + 2].id },
     );
   }
+  const uvChemCanvas = document.createElement('canvas');
+  uvChemCanvas.width = 512; uvChemCanvas.height = 256;
+  const uvChemTex = new THREE.CanvasTexture(uvChemCanvas);
+  uvChemTex.colorSpace = THREE.SRGBColorSpace;
+  const uvChemMat = new THREE.MeshBasicMaterial({
+    map: uvChemTex, transparent: true, opacity: 0, depthWrite: false,
+  });
+  {
+    const plane = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 1.1), uvChemMat);
+    plane.position.set(-28.2, 9.5, -3.66);
+    b.group.add(plane);
+  }
   const puzzle: PuzzleData = {
     points: [
       { id: 'dutyRecord', pos: new THREE.Vector3(26.5, 0.8, 5.2), label: '阅读值班记录' },
@@ -1559,10 +1619,15 @@ export function buildSchool(b: Builder): CastleData {
       { id: 'powerPanel', pos: new THREE.Vector3(25, 1.1, -18.1), label: '104 配电柜' },
       { id: 'medicalRecord', pos: new THREE.Vector3(26.5, 4.8, -3), label: '翻找病历单' },
       { id: 'safe', pos: new THREE.Vector3(27.5, 4.6, -17.7), label: '教务处保险箱' },
+      { id: 'chemCabinet', pos: new THREE.Vector3(-28.2, 8.9, -4), label: '危化品柜' },
+      { id: 'pry402', pos: new THREE.Vector3(-7.5, 13.1, -11.2), label: '402 广播室门' },
+      { id: 'broadcastLog', pos: new THREE.Vector3(-10, 12.8, -16), label: '录音日志' },
+      { id: 'lock501', pos: new THREE.Vector3(-25.5, 17.1, -11.2), label: '501 锁具' },
+      { id: 'secret501', pos: new THREE.Vector3(-28, 16.9, -17.8), label: '校长室暗格' },
       { id: 'gate', pos: new THREE.Vector3(0, 1.2, 55.2), label: '操场中央铁门' },
     ],
     doorIdByCode, stairDoorIds,
-    uvDigitsMat, uvDigitsCanvas,
+    uvDigitsMat, uvDigitsCanvas, uvChemMat, uvChemCanvas,
     sideDoorColliders, sideDoorLeaves,
     gatePos: new THREE.Vector3(0, 0, 56),
     gateCollider, gateLeaf, gateLampMats,

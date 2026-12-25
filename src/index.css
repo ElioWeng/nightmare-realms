@@ -509,3 +509,12 @@ html, body, #root {
   .intro-fade-in, .intro-window, .intro-cross { animation: none; opacity: 0.85; }
   .intro-title { background-position: 50% 0; }
 }
+
+/* 长面板触摸滚动：惯性+纵向手势，不被游戏 touchmove 拦截 */
+.panel-scroll {
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}

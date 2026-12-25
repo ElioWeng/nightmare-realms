@@ -1,0 +1,91 @@
+name: Selftest IPA APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android-emulator:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Download release APK
+        run: |
+          curl -L -o NightmareRealms.apk https://github.com/ElioWeng/nightmare-realms/releases/download/v1.0.0/NightmareRealms.apk
+          ls -lh NightmareRealms.apk
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Install launch screenshot and create room in emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          script: |
+            adb install -r NightmareRealms.apk
+            adb shell monkey -p com.elioweng.nightmarerealms -c android.intent.category.LAUNCHER 1
+            sleep 25
+            adb exec-out screencap -p > android-launch.png
+            PID=$(adb shell pidof com.elioweng.nightmarerealms | tr -d '\r')
+            echo "app pid $PID"
+            adb forward tcp:9222 localabstract:webview_devtools_remote_$PID
+            node scripts/cdp-create-room.mjs
+            sleep 3
+            adb exec-out screencap -p > android-lobby.png
+            adb shell dumpsys activity activities | grep -i -A2 nightmarerealms | head -20
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-selftest-shots
+          path: |
+            android-launch.png
+            android-lobby.png
+
+  ios-simulator:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npx cap sync ios
+      - name: Build for iOS simulator
+        run: |
+          xcodebuild \
+            -project ios/App/App.xcodeproj \
+            -scheme App \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -derivedDataPath ios/build-sim \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+      - name: Boot simulator install launch screenshot
+        run: |
+          APP_PATH=$(find ios/build-sim/Build/Products/Debug-iphonesimulator -maxdepth 1 -name '*.app' | head -1)
+          echo "App: $APP_PATH"
+          UDID=$(xcrun simctl list devices available | grep -E 'iPhone 1[567]' | head -1 | grep -oE '[0-9A-F-]{36}')
+          echo "simulator $UDID"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" "$APP_PATH"
+          xcrun simctl launch "$UDID" com.elioweng.nightmarerealms
+          sleep 25
+          xcrun simctl io "$UDID" screenshot ios-launch.png
+          xcrun simctl listapps "$UDID" | grep -A3 nightmarerealms || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-selftest-shots
+          path: ios-launch.png

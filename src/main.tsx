@@ -3,11 +3,19 @@ import ReactDOM from 'react-dom/client';
 import App from './App';
 import './index.css';
 
-ReactDOM.createRoot(document.getElementById('root')!).render(
-  <React.StrictMode>
-    <App />
-  </React.StrictMode>,
-);
+try {
+  ReactDOM.createRoot(document.getElementById('root')!).render(
+    <React.StrictMode>
+      <App />
+    </React.StrictMode>,
+  );
+  (window as unknown as { __nightmareMounted?: boolean }).__nightmareMounted = true;
+  requestAnimationFrame(() => document.getElementById('boot')?.remove());
+} catch (err) {
+  const w = window as unknown as { __bootError?: (m: string) => void };
+  w.__bootError?.(err instanceof Error ? err.message : '未知错误');
+  throw err;
+}
 
 // PWA：仅生产环境注册 Service Worker（离线缓存壳 + 音频，HTML network-first 不卡旧版）
 const viteEnv = (import.meta as unknown as {

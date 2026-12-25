@@ -156,21 +156,23 @@ export default function App() {
       return !!cap?.isNativePlatform?.() || window.location.protocol === 'capacitor:';
     } catch { return false; }
   })();
+  // 安卓原生（含 ALink 等虚拟安卓层）默认中档：关后处理、降 WebGL 负载防白屏；用户改过则尊重存档
+  const isAndroidNative = isNativeApp && /Android/i.test(navigator.userAgent);
   const [quality, setQuality] = useState<'low' | 'mid' | 'high' | 'max'>(() => {
     try {
-      const v = localStorage.getItem('nightmare-quality3')
+      const v = localStorage.getItem(isAndroidNative ? 'nightmare-quality4-android' : 'nightmare-quality3')
         || (isNativeApp ? null : localStorage.getItem('nightmare-quality2'));
       if (v === 'low' || v === 'mid' || v === 'high' || v === 'max') return v;
       if (v === 'balanced') return 'high';
       if (v === 'smooth') return 'low';
     } catch { /* ignore */ }
-    return 'high';
+    return isAndroidNative ? 'mid' : 'high';
   });
   const qualityRef = useRef(quality);
   const applyQuality = useCallback((q: 'low' | 'mid' | 'high' | 'max') => {
     qualityRef.current = q;
     setQuality(q);
-    try { localStorage.setItem('nightmare-quality3', q); } catch { /* ignore */ }
+    try { localStorage.setItem(isAndroidNative ? 'nightmare-quality4-android' : 'nightmare-quality3', q); } catch { /* ignore */ }
     gameRef.current?.setQualityMode(q);
   }, []);
   const [fpsCap, setFpsCap] = useState<number>(() => {

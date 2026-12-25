@@ -221,11 +221,13 @@ export class Game {
       return !!cap?.isNativePlatform?.() || window.location.protocol === 'capacitor:';
     } catch { return false; }
   })();
+  // 安卓原生/虚拟安卓层（ALink 等）：WebGL 实现弱，降要求防白屏
+  private isAndroidNative = this.isNativeApp && /Android/i.test(navigator.userAgent);
   /** 像素比上限：原生壳克制（横屏1.5/竖屏1.25）防 WKWebView 内存爆闪退；网页横2/竖1.5 */
   private prMaxCap() {
     const portrait = window.innerWidth < window.innerHeight;
     return Math.min(window.devicePixelRatio || 1,
-      this.isNativeApp ? (portrait ? 1.25 : 1.5) : (portrait ? 1.5 : 2));
+      this.isAndroidNative ? (portrait ? 1.0 : 1.25) : this.isNativeApp ? (portrait ? 1.25 : 1.5) : (portrait ? 1.5 : 2));
   }
   /** 帧率上限（30/60/90/120，默认 120）：rAF 跟随高刷屏，低于刷新率时按上限节流 */
   fpsCap = 120;
@@ -374,7 +376,12 @@ export class Game {
 
   constructor(container: HTMLElement, cb: Callbacks, initialMap: MapId = 'castle') {
     this.cb = cb;
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: !this.isAndroidNative,
+      powerPreference: this.isAndroidNative ? 'default' : 'high-performance',
+      failIfMajorPerformanceCaveat: false,
+      stencil: false,
+    });
     // 清晰度：像素比上限 2.0 起步（Ma：不要太糊），帧率低自动降档保流畅。
     // 竖屏（iPhone）上限 1.5：竖屏像素总量大，2.0 易触发 WebGL 上下文丢失整屏黑。
     const cw0 = Math.max(1, container.clientWidth), ch0 = Math.max(1, container.clientHeight);
@@ -393,7 +400,7 @@ export class Game {
     container.appendChild(this.renderer.domElement);
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.touchAction = 'none';
-    this.initPost();
+    if (!this.isAndroidNative) this.initPost(); // 安卓原生默认关后处理，不建 HalfFloat RT
 
     this.camera = new THREE.PerspectiveCamera(
       // 近平面 0.05：贴台阶/扶手/墙时镜头不切进几何（原 0.12 上楼贴梯面明显穿模）

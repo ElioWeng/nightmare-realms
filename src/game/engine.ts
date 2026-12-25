@@ -227,7 +227,7 @@ export class Game {
   private prMaxCap() {
     const portrait = window.innerWidth < window.innerHeight;
     return Math.min(window.devicePixelRatio || 1,
-      this.isAndroidNative ? (portrait ? 1.0 : 1.25) : this.isNativeApp ? (portrait ? 1.25 : 1.5) : (portrait ? 1.5 : 2));
+      this.isAndroidNative ? 1.0 : this.isNativeApp ? (portrait ? 1.25 : 1.5) : (portrait ? 1.5 : 2));
   }
   /** 帧率上限（30/60/90/120，默认 120）：rAF 跟随高刷屏，低于刷新率时按上限节流 */
   fpsCap = 120;
@@ -393,7 +393,7 @@ export class Game {
     // WebGL 上下文丢失（iOS 内存压力整屏黑）：阻止默认销毁，恢复时重设尺寸继续渲染
     this.renderer.domElement.addEventListener('webglcontextlost', (e) => { e.preventDefault(); });
     this.renderer.domElement.addEventListener('webglcontextrestored', () => { this.onResize(); });
-    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.enabled = !this.isAndroidNative; // lite：安卓原生关阴影
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = Game.BASE_EXPOSURE; // 平时调暗一档（原 1.22）

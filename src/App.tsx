@@ -166,7 +166,7 @@ export default function App() {
       if (v === 'balanced') return 'high';
       if (v === 'smooth') return 'low';
     } catch { /* ignore */ }
-    return isAndroidNative ? 'mid' : 'high';
+    return isAndroidNative ? 'low' : 'high'; // lite 启动路径
   });
   const qualityRef = useRef(quality);
   const applyQuality = useCallback((q: 'low' | 'mid' | 'high' | 'max') => {
@@ -177,8 +177,8 @@ export default function App() {
   }, []);
   const [fpsCap, setFpsCap] = useState<number>(() => {
     try {
-      const v = parseInt(localStorage.getItem('nightmare-fps-cap') || '120', 10);
-      return [30, 60, 90, 120].includes(v) ? v : 120;
+      const v = parseInt(localStorage.getItem('nightmare-fps-cap') || (isAndroidNative ? '60' : '120'), 10);
+      return [30, 60, 90, 120].includes(v) ? v : (isAndroidNative ? 60 : 120);
     } catch { return 120; }
   });
   const fpsCapRef = useRef(fpsCap);
@@ -468,7 +468,12 @@ export default function App() {
 
   useEffect(() => {
     if (!containerRef.current) return;
-    const game = new Game(containerRef.current, {
+    let game: Game | null = null;
+    let timer = 0;
+    const init = () => {
+      if (!containerRef.current) return;
+      try {
+        game = new Game(containerRef.current, {
       onHud: setHud,
       onNetPickup: (kind, id) => mpLogicRef.current?.onNetPickup(kind, id),
       onNetDoor: () => mpLogicRef.current?.onNetDoor(),
@@ -487,15 +492,24 @@ export default function App() {
         }
       },
     }, mapIdRef.current);
-    game.setKeybinds(bindingsRef.current);
-    game.setDifficulty(difficultyRef.current);
-    game.setLookSensitivity(lookSensRef.current);
-    game.setQualityMode(qualityRef.current);
-    game.setFpsCap(fpsCapRef.current);
-    gameRef.current = game;
-    (window as unknown as { __game?: Game }).__game = game; // 调试句柄（控制台可查状态）
+        game.setKeybinds(bindingsRef.current);
+        game.setDifficulty(difficultyRef.current);
+        game.setLookSensitivity(lookSensRef.current);
+        game.setQualityMode(qualityRef.current);
+        game.setFpsCap(fpsCapRef.current);
+        gameRef.current = game;
+        (window as unknown as { __game?: Game }).__game = game;
+      } catch (err) {
+        // WebGL 不可用兜底：菜单仍可看，给明确提示而非白屏
+        setMpToast('3D 启动失败：此设备 WebView 不支持 WebGL，请更新 WebView 或用网页版/真安卓');
+        console.error(err);
+      }
+    };
+    // lite：安卓原生延迟 3D 初始化，先让菜单 UI 上屏
+    if (isAndroidNative) timer = window.setTimeout(init, 400); else init();
     return () => {
-      game.dispose();
+      window.clearTimeout(timer);
+      game?.dispose();
       gameRef.current = null;
     };
   }, []);

@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process';
 
 const PORT = 4211;
 const BASE = `http://127.0.0.1:${PORT}`;
-const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--host', '127.0.0.1'], {
+const server = spawn(new URL('../node_modules/.bin/vite', import.meta.url).pathname, ['preview', '--port', String(PORT), '--host', '127.0.0.1'], {
   cwd: process.env.HOME + '/workspace/horror-castle-escape', stdio: 'ignore',
 });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

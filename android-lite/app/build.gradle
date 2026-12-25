@@ -34,6 +34,13 @@ android {
             versionNameSuffix '-sw'
             buildConfigField 'boolean', 'HW_ACCEL', 'false'
         }
+        // 诊断包：只装诊断页（WebGL1/2 检测大字），与游戏包共存
+        diag {
+            dimension 'accel'
+            applicationIdSuffix '.diag'
+            versionNameSuffix '-diag'
+            buildConfigField 'boolean', 'HW_ACCEL', 'true'
+        }
     }
 
     buildTypes {
@@ -55,6 +62,10 @@ android {
     sourceSets {
         main {
             assets.srcDirs = ['src/main/assets']
+        }
+        // diag 只带诊断页 assets，不带游戏（CI 往 main assets 拷游戏不影响 diag）
+        diag {
+            assets.srcDirs = ['src/diag/assets']
         }
     }
 }

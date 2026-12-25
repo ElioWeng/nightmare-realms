@@ -241,7 +241,7 @@ export class Game {
   private isNativeApp = (() => {
     try {
       const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
-      return !!cap?.isNativePlatform?.() || window.location.protocol === 'capacitor:';
+      return !!cap?.isNativePlatform?.() || window.location.protocol === 'capacitor:' || window.location.protocol === 'file:'; // file: = 极简WebView壳(ALink)，必须走lite低配路径，否则全画质+HalfFloat后处理黑屏
     } catch { return false; }
   })();
   // 安卓原生/虚拟安卓层（ALink 等）：WebGL 实现弱，降要求防白屏

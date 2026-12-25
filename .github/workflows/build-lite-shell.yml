@@ -39,26 +39,30 @@ jobs:
           ls -lh NightmareRealms.html android-lite/app/src/main/assets/www/index.html
       - name: Build hw + sw shell APKs
         working-directory: android-lite
-        run: ./gradlew assembleHwDebug assembleSwDebug --console=plain
+        run: ./gradlew assembleHwDebug assembleSwDebug assembleDiagDebug --console=plain
       - name: Collect APKs
         run: |
           cp android-lite/app/build/outputs/apk/hw/debug/app-hw-debug.apk NightmareRealms-shell.apk
           cp android-lite/app/build/outputs/apk/sw/debug/app-sw-debug.apk NightmareRealms-shell-sw.apk
-          ls -lh NightmareRealms-shell*.apk NightmareRealms.html
+          cp android-lite/app/build/outputs/apk/diag/debug/app-diag-debug.apk NightmareRealms-diag.apk
+          cp android-lite/app/src/diag/assets/www/index.html NightmareRealms-diag.html
+          ls -lh NightmareRealms-shell*.apk NightmareRealms-diag.apk NightmareRealms.html NightmareRealms-diag.html
       - uses: actions/upload-artifact@v4
         with:
           name: NightmareRealms-lite-shell
           path: |
             NightmareRealms-shell.apk
             NightmareRealms-shell-sw.apk
+            NightmareRealms-diag.apk
             NightmareRealms.html
+            NightmareRealms-diag.html
       - name: Upload to Release
         if: inputs.release_tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release upload "${{ inputs.release_tag }}" \
-            NightmareRealms-shell.apk NightmareRealms-shell-sw.apk NightmareRealms.html \
+            NightmareRealms-shell.apk NightmareRealms-shell-sw.apk NightmareRealms-diag.apk NightmareRealms.html NightmareRealms-diag.html \
             --clobber
 
   emulator-api24:

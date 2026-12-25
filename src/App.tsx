@@ -153,7 +153,7 @@ export default function App() {
   const isNativeApp = (() => {
     try {
       const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
-      return !!cap?.isNativePlatform?.() || window.location.protocol === 'capacitor:';
+      return !!cap?.isNativePlatform?.() || window.location.protocol === 'capacitor:' || window.location.protocol === 'file:'; // file: = 极简WebView壳(ALink)，必须走lite低配路径，否则全画质+HalfFloat后处理黑屏
     } catch { return false; }
   })();
   // 安卓原生（含 ALink 等虚拟安卓层）默认中档：关后处理、降 WebGL 负载防白屏；用户改过则尊重存档

@@ -1474,15 +1474,15 @@ export function createMaterials(mapId: MapId = 'castle'): CastleMaterials {
     return {
       stone: std(conc, 3, 1.4, { color: 0xc3cbce, roughness: 0.93, metalness: 0 }), // 立柱/楼梯/护栏冷灰水泥
       plaster: std(conc, 3, 1.4, { color: 0xc9d1d4, roughness: 0.93, metalness: 0 }), // 室内墙面素水泥
-      floor: std(terra, 10, 7, { color: 0xb4bcc0, roughness: 0.88, metalness: 0 }), // 暗灰水磨石地面
+      floor: std(terra, 10, 7, { color: 0xaeb8bc, roughness: 0.38, metalness: 0.08, envMapIntensity: 1.15 }), // 湿水磨石：低粗糙度拉出灯光纵向高光（十四樓式湿地面）
       darkWood: std(woodSet, 1, 1, { color: 0x7d7a6e, roughness: 0.94 }), // 破旧木板课桌椅（灰化）
       carpet: std(conc, 2, 6, { color: 0x9aa4a8, roughness: 0.94, metalness: 0 }),
       iron: std(ironSet, 1, 1, { metalness: 0.45, roughness: 0.82, envMapIntensity: 0.7 }),
       books: std(bookSet, 1, 1, { color: 0x9a9484 }),
       brass: new THREE.MeshStandardMaterial({ color: 0x8a743c, metalness: 0.75, roughness: 0.55, envMapIntensity: 0.9 }),
       candleWax: new THREE.MeshStandardMaterial({
-        color: 0xdfe6f0, roughness: 0.4, emissive: 0xaec4e0, emissiveIntensity: 0.5,
-      }), // 走廊残灯管
+        color: 0xdfe6f0, roughness: 0.4, emissive: 0xcfe4ff, emissiveIntensity: 1.1,
+      }), // 走廊残灯管（高亮溢出配合后处理泛光）
       clothWhite: new THREE.MeshStandardMaterial({ color: 0x84826e, roughness: 1 }),
       portraits: [11, 22, 33].map(
         (sd) => new THREE.MeshStandardMaterial({ map: xrayPoster(sd), color: 0x8a8d80, roughness: 0.9 }),

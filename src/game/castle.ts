@@ -99,6 +99,7 @@ export interface CastleData {
   switchPoints?: SwitchPoint[]; // 合闸点
   alarmMats?: THREE.MeshStandardMaterial[]; // 警报灯材质（合闸后频闪）
   puzzle?: PuzzleData; // 学校 5 节点解谜（仅学校图）
+  fxGroup?: THREE.Group; // 重画质效果组（湿反光条/体积光/浮尘/暖窗光）：低/中档整组关保帧率
 }
 
 /** 学校解谜交互点（engine 状态机按 id 推进） */
@@ -765,7 +766,8 @@ export class Builder {
       g.add(rod);
     }
     const tubeMat = new THREE.MeshStandardMaterial({
-      color: 0xeaf2f6, roughness: 0.3, emissive: this.school ? 0xdcebff : 0xc8ecd4, emissiveIntensity: 1.7,
+      color: 0xeaf2f6, roughness: 0.3, emissive: this.school ? 0xe2f0ff : 0xc8ecd4,
+      emissiveIntensity: this.school ? 2.8 : 1.7, // 学校灯管高亮溢出（后处理泛光阈值之上）
     });
     let firstTube: THREE.Mesh | null = null;
     for (const sz of [-0.09, 0.09]) {

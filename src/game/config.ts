@@ -147,13 +147,13 @@ export const MAPS: Record<MapId, MapTheme> = {
     hideName: '储物柜',
     noteName: '纸条',
     doorName: '操场中央铁门',
-    fogColor: 0x0a0f16,
-    fogDensity: 0.026, // 深色体积雾：走廊尽头阴冷潮湿；中庭仰视 5 层立面仍可见
-    hemiSky: 0x46586e, // 冷蓝灰环境光
-    hemiGround: 0x161c22,
-    hemiIntensity: 0.62, // 水泥主体压暗，手电衰减层次为主光
-    lampColor: 0xdcebff, // 应急灯/走廊残灯冷白
-    lampIntensity: 3.4,
+    fogColor: 0x08131a, // 青黑雾（《十四樓》式：走廊尽头被青雾吞没）
+    fogDensity: 0.029, // 雾加重：走廊纵深去饱和融化；中庭仰视 5 层立面仍可见
+    hemiSky: 0x3d5a66, // 青绿冷天光（青橙调色阴影侧）
+    hemiGround: 0x0d1214,
+    hemiIntensity: 0.4, // 环境光压低：靠走廊荧光灯光池+暖窗光+手电布光
+    lampColor: 0xd8ecff, // 走廊荧光灯冷白光池
+    lampIntensity: 7.5, // decay=2：灯下形成一串衰减光池（原 3.4 太平）
     flashColor: 0xe4f0ff, // 手电冷白（学校）
     floors: 5,
   },

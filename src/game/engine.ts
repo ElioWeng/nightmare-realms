@@ -620,6 +620,8 @@ export class Game {
           uExposure: { value: Game.BASE_EXPOSURE },
           uVignette: { value: 0.34 },
           uGrain: { value: 0.024 },
+          uGrade: { value: 0 }, // 1=学校青橙调色+灯管泛光（十四樓式），古堡/医院 0 不变
+          uTexel: { value: new THREE.Vector2(1 / 960, 1 / 540) },
         },
         vertexShader: /* glsl */`
           varying vec2 vUv;
@@ -633,16 +635,42 @@ export class Game {
           uniform float uExposure;
           uniform float uVignette;
           uniform float uGrain;
+          uniform float uGrade;
+          uniform vec2 uTexel;
           varying vec2 vUv;
           float hash(vec2 p) {
             return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+          }
+          vec3 bright(vec2 uv) {
+            vec3 c = texture2D(tDiffuse, uv).rgb * uExposure;
+            float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+            return c * smoothstep(0.85, 1.9, l); // 只让灯管/暖窗等高亮溢出
           }
           void main() {
             vec3 color = texture2D(tDiffuse, vUv).rgb;
             // ACES Filmic（与 three 内置同曲线）+ 曝光校准
             color *= uExposure;
+            if (uGrade > 0.5) {
+              // 轻泛光：8 向采样高亮区（单 pass 近似 Bloom，低档后处理关=自动关）
+              vec3 glow = bright(vUv) * 0.22;
+              for (int i = 0; i < 8; i++) {
+                float a = float(i) * 0.785398;
+                vec2 dir = vec2(cos(a), sin(a));
+                glow += bright(vUv + dir * uTexel * 3.0) * 0.085;
+                glow += bright(vUv + dir * uTexel * 7.0) * 0.045;
+              }
+              color += glow;
+            }
             color = clamp((color * (2.51 * color + 0.03))
               / (color * (2.43 * color + 0.59) + 0.14), 0.0, 1.0);
+            if (uGrade > 0.5) {
+              // 青橙调色：阴影偏青绿、高光偏暖橙、整体降饱和（红色道具成饱和锚点）
+              float lum0 = dot(color, vec3(0.2126, 0.7152, 0.0722));
+              color = mix(vec3(lum0), color, 0.86);
+              color += (1.0 - smoothstep(0.0, 0.55, lum0)) * vec3(-0.006, 0.011, 0.016);
+              color += smoothstep(0.45, 1.0, lum0) * vec3(0.032, 0.008, -0.024);
+              color = clamp(color, 0.0, 1.0);
+            }
             // 轻微暗角（App 层基础/危险/压迫暗角仍叠加其上）
             float d = distance(vUv, vec2(0.5));
             color *= mix(1.0 - uVignette, 1.0, smoothstep(0.88, 0.42, d));
@@ -678,6 +706,9 @@ export class Game {
   private applyQuality(maxCap: number) {
     const stage = this.qualityStage;
     this.postEnabled = this.postSupported && stage === 0;
+    // 学校重效果组（湿反光/体积光/浮尘/暖窗）：高/最高档开，中/低档整组关保帧率；
+    // 自适应降到 stage>=2 时也自动关
+    if (this.castle?.fxGroup) this.castle.fxGroup.visible = stage <= 1;
     const prSteps = stage <= 1 ? 0 : stage === 2 || stage === 3 ? 1 : stage - 2;
     this.pixelRatioCap = Math.max(1.0, Math.min(maxCap, maxCap - prSteps * 0.25));
     this.renderer.setPixelRatio(this.pixelRatioCap);
@@ -701,6 +732,9 @@ export class Game {
     if (this.postEnabled && this.postRT && this.postMat) {
       this.postMat.uniforms.uTime.value = t;
       this.postMat.uniforms.uExposure.value = this.renderer.toneMappingExposure;
+      this.postMat.uniforms.uGrade.value = this.mapId === 'school' ? 1 : 0;
+      (this.postMat.uniforms.uTexel.value as THREE.Vector2)
+        .set(1 / Math.max(2, this.postRT.width), 1 / Math.max(2, this.postRT.height));
       this.renderer.setRenderTarget(this.postRT);
       this.renderer.render(this.scene, this.camera);
       this.renderer.setRenderTarget(null);
@@ -822,6 +856,7 @@ export class Game {
     this.cullables = [];
     this.portraits = [];
     this.setupCulling();
+    this.applyQuality(this.prMaxCap()); // 新图 fx 组按当前画质档开关
     // 倒地信标造型随地图（提灯/红光手电）：清掉旧的按新图重建
     for (const b of this.beacons.values()) this.disposeObject(b.group);
     this.beacons.clear();
@@ -5409,9 +5444,13 @@ export class Game {
       if (light.userData.kind === 'tube') {
         // 日光灯点光：冷白较稳，怪物贴近时电压不稳
         let level = 1 + Math.sin(t * 27 + phase * 7) * 0.05;
-        // 医院再暗一档：约四成灯管坏死只剩微光（按相位确定性分配，不闪烁跳变）
+        // 坏死灯管只剩微光（按相位确定性分配）：医院约四成；学校约两成，
+        // 另有一成电压不稳频闪——光池明暗交替才有纵深（十四樓式）
         const dead = ((phase * 12.9898) % 1 + 1) % 1;
-        if (dead < 0.4) level *= 0.1;
+        if (this.mapId === 'school') {
+          if (dead < 0.2) level *= 0.08;
+          else if (dead < 0.32) level *= 0.45 + 0.55 * Math.abs(Math.sin(t * 23 + phase * 31));
+        } else if (dead < 0.4) level *= 0.1;
         if (distNow < 8) level *= 0.8 + Math.sin(t * 39 + phase * 5) * 0.2;
         light.intensity = this.theme.lampIntensity * level * dimFactor;
       } else {

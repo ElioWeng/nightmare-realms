@@ -1699,6 +1699,290 @@ export function buildSchool(b: Builder): CastleData {
     buildAlarmLamp(b, 22.7, f * F + 3.3, 5.5, -Math.PI / 2, alarmMats);
   }
 
+  // ---------- 画质升级（参考《十四樓》）：实用光源光池/湿地面/体积光/暖窗/道具密度 ----------
+  // 重效果进 fxGroup（引擎按画质档整组开关：中/低档关保帧率）；
+  // 便宜静态道具（对联/海报/管道/纸片/墙渍）常驻。全部无碰撞、不挡门洞/楼梯口。
+  const fxGroup = new THREE.Group();
+  fxGroup.name = 'schoolFx';
+  {
+    let seedN = 1234567;
+    const rnd = () => { seedN = (seedN * 1103515245 + 12345) & 0x7fffffff; return seedN / 0x7fffffff; };
+    const push = (arr: THREE.BufferGeometry[], geo: THREE.BufferGeometry,
+      x: number, y: number, z: number, rx = 0, ry = 0, rz = 0, s = 1) => {
+      const m4 = new THREE.Matrix4().compose(
+        new THREE.Vector3(x, y, z),
+        new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)),
+        new THREE.Vector3(s, s, s));
+      geo.applyMatrix4(m4);
+      arr.push(geo);
+    };
+    const merged = (arr: THREE.BufferGeometry[], mat: THREE.Material, parent: THREE.Object3D) => {
+      if (!arr.length) return;
+      const mesh = new THREE.Mesh(mergeGeometries(arr)!, mat);
+      parent.add(mesh);
+    };
+    // 走廊灯位（与 tubeCeiling 布点一致）：北走廊 x 向、翼走廊 z 向
+    const tubePts: { x: number; y: number; z: number; axis: 'x' | 'z' }[] = [];
+    for (let f = 0; f < FLOORS; f++) {
+      for (const x of [-24, -12, 0, 12, 24]) tubePts.push({ x, y: f * F, z: -9.75, axis: 'x' });
+      for (const z of [-4, 4, 12]) {
+        tubePts.push({ x: -21.5, y: f * F, z, axis: 'z' });
+        tubePts.push({ x: 21.5, y: f * F, z, axis: 'z' });
+      }
+    }
+    // 假体积光锥：灯下加色锥体，shader 按高度+视角衰减边缘（纯透明锥会像实心三角板）
+    const cones: THREE.BufferGeometry[] = [];
+    for (const p of tubePts) {
+      push(cones, new THREE.ConeGeometry(1.15, 3.35, 18, 1, true), p.x, p.y + 1.88, p.z);
+    }
+    merged(cones, new THREE.ShaderMaterial({
+      transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
+      side: THREE.DoubleSide, fog: false,
+      uniforms: { uColor: { value: new THREE.Color(0x8fc4f2) } },
+      vertexShader: /* glsl */`
+        varying vec3 vWorld; varying vec3 vNormal;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorld = wp.xyz;
+          vNormal = normalize(mat3(modelMatrix) * normal);
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }`,
+      fragmentShader: /* glsl */`
+        uniform vec3 uColor;
+        varying vec3 vWorld; varying vec3 vNormal;
+        void main() {
+          float h = fract(vWorld.y / 4.0) * 4.0; // 锥在本层内的高度 0.2..3.55
+          float vFade = smoothstep(0.15, 1.1, h) * smoothstep(3.6, 2.6, h);
+          vec3 viewDir = normalize(cameraPosition - vWorld);
+          float rim = abs(dot(normalize(vNormal), viewDir));
+          float a = vFade * pow(rim, 1.6) * 0.07;
+          gl_FragColor = vec4(uColor, a);
+        }`,
+    }), fxGroup);
+    // 湿地面高光条：灯下纵向 streak（渐变 alpha 贴图伪造积水反射）
+    const streakTex = (() => {
+      const cv = document.createElement('canvas'); cv.width = 64; cv.height = 256;
+      const ctx = cv.getContext('2d')!;
+      const g = ctx.createLinearGradient(0, 0, 0, 256);
+      g.addColorStop(0, 'rgba(255,255,255,0)');
+      g.addColorStop(0.5, 'rgba(255,255,255,0.85)');
+      g.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, 64, 256);
+      const g2 = ctx.createLinearGradient(0, 0, 64, 0);
+      g2.addColorStop(0, 'rgba(0,0,0,1)'); g2.addColorStop(0.5, 'rgba(0,0,0,0)');
+      g2.addColorStop(1, 'rgba(0,0,0,1)');
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.fillStyle = g2; ctx.fillRect(0, 0, 64, 256);
+      const tex = new THREE.CanvasTexture(cv);
+      return tex;
+    })();
+    const coldStreaks: THREE.BufferGeometry[] = [];
+    for (const p of tubePts) {
+      push(coldStreaks, new THREE.PlaneGeometry(1.45, 6.2), p.x, p.y + 0.055, p.z,
+        -Math.PI / 2, 0, p.axis === 'x' ? Math.PI / 2 : 0);
+    }
+    merged(coldStreaks, new THREE.MeshBasicMaterial({
+      map: streakTex, color: 0x7fb2e8, transparent: true, opacity: 0.5,
+      blending: THREE.AdditiveBlending, depthWrite: false,
+    }), fxGroup);
+    // 暖窗光：部分教室门上气窗透暖黄光（冷暖对比）+ 地面暖色 streak
+    const warmWins: THREE.BufferGeometry[] = [];
+    const warmStreaks: THREE.BufferGeometry[] = [];
+    ROOMS.forEach((r, i) => {
+      if ((i * 7 + r.floor * 3) % 3 !== 0) return; // 约 1/3 教室透暖光
+      const y = r.floor * F;
+      // 门侧教室窗透暖光（避开门牌/对联：切向偏 1.65m）
+      const tx = r.door.nz, tz = r.door.nx;
+      const wx = r.door.x + tx * 1.65 + r.door.nx * 0.21;
+      const wz = r.door.z + tz * 1.65 + r.door.nz * 0.21;
+      push(warmWins, new THREE.PlaneGeometry(0.9, 1.15), wx, y + 2.05, wz,
+        0, Math.atan2(r.door.nx, r.door.nz), 0);
+      push(warmStreaks, new THREE.PlaneGeometry(0.9, 3.2),
+        wx + r.door.nx * 1.6, y + 0.06, wz + r.door.nz * 1.6,
+        -Math.PI / 2, 0, Math.atan2(r.door.nx, r.door.nz));
+    });
+    const warmTex = (() => { // 暖窗：窗框十字+半拉窗帘+污渍，不是平板黄块
+      const cv = document.createElement('canvas'); cv.width = 128; cv.height = 160;
+      const ctx = cv.getContext('2d')!;
+      const g = ctx.createLinearGradient(0, 0, 0, 160);
+      g.addColorStop(0, '#ffc98a'); g.addColorStop(0.6, '#f0a558'); g.addColorStop(1, '#c47c3a');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, 128, 160);
+      ctx.fillStyle = 'rgba(90,52,30,0.55)'; // 窗帘影
+      ctx.fillRect(0, 0, 34, 160); ctx.fillRect(96, 0, 32, 110);
+      ctx.fillStyle = '#2c2620'; // 窗框
+      ctx.fillRect(60, 0, 8, 160); ctx.fillRect(0, 76, 128, 8);
+      ctx.strokeStyle = '#241e18'; ctx.lineWidth = 10; ctx.strokeRect(0, 0, 128, 160);
+      ctx.fillStyle = 'rgba(40,30,22,0.35)';
+      ctx.fillRect(70, 110, 58, 50);
+      const tex = new THREE.CanvasTexture(cv);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    })();
+    const warmMat = new THREE.MeshBasicMaterial({ map: warmTex, color: 0xffd9ae });
+    warmMat.color.multiplyScalar(1.3); // 略超亮进泛光阈值
+    merged(warmWins, warmMat, fxGroup);
+    merged(warmStreaks, new THREE.MeshBasicMaterial({
+      map: streakTex, color: 0xff9a4d, transparent: true, opacity: 0.3,
+      blending: THREE.AdditiveBlending, depthWrite: false,
+    }), fxGroup);
+    // 走廊尽头青色微光锚点（看不到头的压迫感）
+    const endGlows: THREE.BufferGeometry[] = [];
+    for (let f = 0; f < FLOORS; f++) {
+      const y = f * F + 1.8;
+      push(endGlows, new THREE.PlaneGeometry(3.4, 3.6), -29.55, y, -9.75, 0, Math.PI / 2, 0);
+      push(endGlows, new THREE.PlaneGeometry(3.4, 3.6), 29.55, y, -9.75, 0, -Math.PI / 2, 0);
+      push(endGlows, new THREE.PlaneGeometry(3, 3.6), -21.5, y, 14.55, 0, Math.PI, 0);
+      push(endGlows, new THREE.PlaneGeometry(3, 3.6), 21.5, y, 14.55, 0, Math.PI, 0);
+    }
+    const glowTex2 = (() => {
+      const cv = document.createElement('canvas'); cv.width = cv.height = 128;
+      const ctx = cv.getContext('2d')!;
+      const g = ctx.createRadialGradient(64, 64, 2, 64, 64, 64);
+      g.addColorStop(0, 'rgba(255,255,255,0.9)');
+      g.addColorStop(0.5, 'rgba(255,255,255,0.28)');
+      g.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, 128, 128);
+      return new THREE.CanvasTexture(cv);
+    })();
+    merged(endGlows, new THREE.MeshBasicMaterial({
+      map: glowTex2, color: 0x2e7d86, transparent: true, opacity: 0.55,
+      blending: THREE.AdditiveBlending, depthWrite: false,
+    }), fxGroup);
+    // 走廊积水洼（镜面湿斑，映手电/灯光）
+    const puddles: THREE.BufferGeometry[] = [];
+    for (let f = 0; f < FLOORS; f++) {
+      for (let i = 0; i < 7; i++) {
+        const north = i < 5;
+        const px = north ? -26 + rnd() * 52 : (i % 2 ? -21.5 : 21.5) + (rnd() - 0.5);
+        const pz = north ? -9.75 + (rnd() - 0.5) * 1.6 : -6 + rnd() * 18;
+        push(puddles, new THREE.CircleGeometry(0.45 + rnd() * 0.55, 16),
+          px, f * F + 0.045, pz, -Math.PI / 2, 0, rnd() * 3, 1);
+      }
+    }
+    merged(puddles, new THREE.MeshStandardMaterial({
+      color: 0x46586a, roughness: 0.12, metalness: 0.25, envMapIntensity: 1.3,
+      transparent: true, opacity: 0.35,
+    }), fxGroup);
+    // 光束浮尘：只撒走廊体积内（手电/灯下可见）
+    {
+      const N = 1600;
+      const pos = new Float32Array(N * 3);
+      for (let i = 0; i < N; i++) {
+        const f = Math.floor(rnd() * FLOORS);
+        const zone = rnd();
+        if (zone < 0.6) { pos[i * 3] = -29 + rnd() * 58; pos[i * 3 + 2] = -11.2 + rnd() * 3; }
+        else if (zone < 0.8) { pos[i * 3] = -22.8 + rnd() * 2.6; pos[i * 3 + 2] = -7 + rnd() * 21; }
+        else { pos[i * 3] = 20.2 + rnd() * 2.6; pos[i * 3 + 2] = -7 + rnd() * 21; }
+        pos[i * 3 + 1] = f * F + 0.2 + rnd() * 3.2;
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      fxGroup.add(new THREE.Points(geo, new THREE.PointsMaterial({
+        color: 0xcfe2f2, size: 0.018, transparent: true, opacity: 0.35,
+        blending: THREE.AdditiveBlending, depthWrite: false,
+      })));
+    }
+    // ---- 常驻道具密度（便宜静态件，贴墙/贴地，不挡路）----
+    // 红对联：教室门两侧（唯一饱和红锚点）
+    const coupletTex = (() => {
+      const cv = document.createElement('canvas'); cv.width = 64; cv.height = 320;
+      const ctx = cv.getContext('2d')!;
+      ctx.fillStyle = '#7e1f1a'; ctx.fillRect(0, 0, 64, 320);
+      ctx.fillStyle = 'rgba(20,14,10,0.88)';
+      ctx.font = 'bold 40px serif'; ctx.textAlign = 'center';
+      '勤学苦练'.split('').forEach((ch, i) => ctx.fillText(ch, 32, 58 + i * 72));
+      ctx.fillStyle = 'rgba(30,30,34,0.35)'; // 污损
+      ctx.fillRect(0, 210, 64, 60); ctx.fillRect(38, 40, 26, 90);
+      const tex = new THREE.CanvasTexture(cv);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    })();
+    const couplets: THREE.BufferGeometry[] = [];
+    for (const r of ROOMS) {
+      const y = r.floor * F;
+      const tx = r.door.nz, tz = r.door.nx; // 门面切向
+      for (const s of [-1, 1]) {
+        push(couplets, new THREE.PlaneGeometry(0.24, 1.55),
+          r.door.x + tx * s * 1.02 + r.door.nx * 0.21,
+          y + 1.5,
+          r.door.z + tz * s * 1.02 + r.door.nz * 0.21,
+          0, Math.atan2(r.door.nx, r.door.nz), (rnd() - 0.5) * 0.04);
+      }
+    }
+    merged(couplets, new THREE.MeshStandardMaterial({ map: coupletTex, roughness: 0.95 }), b.group);
+    // 褪色标语海报（北走廊墙面，避开门洞/公告栏/储物柜）
+    const posterTex = (() => {
+      const cv = document.createElement('canvas'); cv.width = 256; cv.height = 160;
+      const ctx = cv.getContext('2d')!;
+      ctx.fillStyle = '#6d7276'; ctx.fillRect(0, 0, 256, 160);
+      ctx.fillStyle = 'rgba(126,31,26,0.75)'; ctx.fillRect(0, 0, 256, 44);
+      ctx.fillStyle = 'rgba(220,222,218,0.8)';
+      ctx.font = 'bold 30px sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText('好好学习', 128, 34);
+      ctx.fillStyle = 'rgba(40,44,48,0.55)';
+      for (let i = 0; i < 4; i++) ctx.fillRect(28, 66 + i * 22, 200 - i * 26, 9);
+      ctx.fillStyle = 'rgba(24,28,30,0.4)';
+      ctx.fillRect(150, 90, 106, 70);
+      const tex = new THREE.CanvasTexture(cv);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    })();
+    const posters: THREE.BufferGeometry[] = [];
+    for (let f = 0; f < FLOORS; f++) {
+      for (const px of [-17.2, 17.2, -8.6, 8.6]) {
+        push(posters, new THREE.PlaneGeometry(1.7, 1.05), px, f * F + 1.95, -11.29,
+          0, 0, (rnd() - 0.5) * 0.05);
+      }
+      for (const sx of [-1, 1]) {
+        push(posters, new THREE.PlaneGeometry(1.7, 1.05), sx * 22.79, f * F + 1.95, 0.5,
+          0, sx < 0 ? Math.PI / 2 : -Math.PI / 2, (rnd() - 0.5) * 0.05);
+      }
+    }
+    merged(posters, new THREE.MeshStandardMaterial({ map: posterTex, color: 0x7e888e, roughness: 1 }), b.group);
+    // 天花锈管道（走廊顶角长管+支管）
+    const pipes: THREE.BufferGeometry[] = [];
+    for (let f = 0; f < FLOORS; f++) {
+      const y = f * F;
+      push(pipes, new THREE.CylinderGeometry(0.07, 0.07, 58, 8), 0, y + 3.38, -11.05, 0, 0, Math.PI / 2);
+      push(pipes, new THREE.CylinderGeometry(0.045, 0.045, 58, 6), 0, y + 3.2, -11.12, 0, 0, Math.PI / 2);
+      for (const sx of [-1, 1]) {
+        push(pipes, new THREE.CylinderGeometry(0.07, 0.07, 22, 8), sx * 22.75, y + 3.38, 3.5, Math.PI / 2, 0, 0);
+      }
+    }
+    merged(pipes, rustMat, b.group);
+    // 散落纸片/掉落吊顶板（走廊地面）
+    const papers: THREE.BufferGeometry[] = [];
+    for (let f = 0; f < FLOORS; f++) {
+      for (let i = 0; i < 26; i++) {
+        const north = rnd() < 0.65;
+        const px = north ? -28 + rnd() * 56 : (rnd() < 0.5 ? -21.5 : 21.5) + (rnd() - 0.5) * 2;
+        const pz = north ? -9.75 + (rnd() - 0.5) * 2.6 : -6 + rnd() * 19;
+        push(papers, new THREE.PlaneGeometry(0.3, 0.42), px, f * F + 0.04 + rnd() * 0.012, pz,
+          -Math.PI / 2, 0, rnd() * 3.14);
+      }
+    }
+    merged(papers, new THREE.MeshStandardMaterial({
+      color: 0x9aa0a2, roughness: 1, polygonOffset: true, polygonOffsetFactor: -1,
+    }), b.group);
+    // 墙面水渍霉斑贴花（北走廊+翼走廊墙面）
+    const wallStains: THREE.BufferGeometry[] = [];
+    for (let f = 0; f < FLOORS; f++) {
+      for (let i = 0; i < 10; i++) {
+        push(wallStains, new THREE.PlaneGeometry(1.4 + rnd() * 1.6, 1.6 + rnd() * 1.4),
+          -28 + rnd() * 56, f * F + 0.9 + rnd() * 1.8, -11.3, 0, 0, rnd() * 3.14);
+      }
+      for (const sx of [-1, 1]) {
+        for (let i = 0; i < 4; i++) {
+          push(wallStains, new THREE.PlaneGeometry(1.4 + rnd() * 1.4, 1.6 + rnd() * 1.2),
+            sx * 22.8, f * F + 0.9 + rnd() * 1.8, -5 + rnd() * 17,
+            0, sx < 0 ? Math.PI / 2 : -Math.PI / 2, rnd() * 3.14);
+        }
+      }
+    }
+    merged(wallStains, m.stain, b.group);
+  }
+  b.group.add(fxGroup);
+
   return {
     mapId: 'school',
     group: b.group,
@@ -1713,6 +1997,7 @@ export function buildSchool(b: Builder): CastleData {
     windowGlass: glassMat, // 闪电时全部窗户玻璃同步闪白
     doorChains: gateChains,
     dust,
+    fxGroup,
     auditMeshes,
     standables: b.standables,
   };

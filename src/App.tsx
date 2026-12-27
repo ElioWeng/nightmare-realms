@@ -13,6 +13,7 @@ import { MenuAmbience } from './game/audio';
 import IntroSplash, { playIntroCardSpring } from './IntroSplash';
 import InstallButton from './InstallPrompt';
 import { Minimap, FullMap } from './Minimap';
+import { loadLang, saveLang, applyLang, type Lang } from './i18n';
 import { LobbyScene } from './LobbyScene';
 import type { MinimapData } from './game/engine';
 
@@ -254,6 +255,8 @@ export default function App() {
     } catch { /* ignore */ }
     return 'low';
   });
+  const [lang, setLang] = useState<Lang>(() => loadLang());
+  useEffect(() => { applyLang(lang); saveLang(lang); }, [lang]);
   const difficultyRef = useRef(difficulty);
   const lookSensRef = useRef(lookSens);
   // 开场动画：boot=冷启动完整版（打开页面/主屏幕 standalone），game=开始游戏地图版，
@@ -2104,7 +2107,7 @@ export default function App() {
               )}
             </p>
             {/* 地图选择卡片 */}
-            <div className="intro-card mx-auto mt-6 grid max-w-[560px] grid-cols-3 gap-2.5" role="radiogroup" aria-label="选择地图">
+            <div className="intro-card mx-auto mt-6 grid max-w-[560px] grid-cols-2 gap-2.5" role="radiogroup" aria-label="选择地图">
               {(Object.values(MAPS)).map((mp) => {
                 const selected = mapId === mp.id;
                 return (
@@ -2220,6 +2223,13 @@ export default function App() {
                   <path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M6 14h.01M18 14h.01M9 14h6" strokeLinecap="round" />
                 </svg>
                 基础设置
+              </button>
+              <button
+                onClick={(e) => { e.currentTarget.blur(); setLang(lang === 'zh' ? 'en' : 'zh'); }}
+                className="glass-soft flex items-center gap-2 rounded-full px-6 py-2.5 text-[15px] tracking-[0.15em] text-white/90 active:scale-[0.98]"
+                aria-label="Language 语言"
+              >
+                {lang === 'zh' ? '🌐 English' : '🌐 中文'}
               </button>
               {/* PWA：添加到主屏幕（standalone 打开时自动隐藏） */}
               <InstallButton />
@@ -2536,7 +2546,7 @@ export default function App() {
                   开始游戏
                 </button>
                 <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="大厅选择地图">
-                  {(['castle', 'hospital', 'school'] as MapId[]).map((id) => (
+                  {(['castle', 'hospital', 'school', 'house'] as MapId[]).map((id) => (
                     <button key={id} role="radio" aria-checked={mapId === id}
                       onClick={(e) => { e.currentTarget.blur(); selectLobbyMap(id); }}
                       className={`glass-soft rounded-full px-3 py-1.5 text-[12px] active:scale-[0.98] ${

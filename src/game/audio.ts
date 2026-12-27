@@ -14,6 +14,8 @@ export class HorrorAudio {
   private theme: MapId = 'castle';
   private get hosp() { return this.theme === 'hospital'; }
   private humGain: GainNode | null = null;
+  private rainGain: GainNode | null = null;
+  private rainLevel = 0;
 
   /** 切换地图音效集（古堡风声/铁链 ↔ 医院荧光嗡鸣/瓷砖脚步） */
   setTheme(mapId: MapId) {
@@ -147,6 +149,16 @@ export class HorrorAudio {
     lfo2Gain.gain.value = 0.022;
     lfo2.connect(lfo2Gain).connect(this.windGain.gain);
     lfo2.start();
+
+    // ---- 雨声（学校室外:循环噪声高通+低通塑形,增益由 engine 按室内外调）----
+    const rainSrc = this.loopNoise();
+    const rainHp = ctx.createBiquadFilter();
+    rainHp.type = 'highpass'; rainHp.frequency.value = 900;
+    const rainLp = ctx.createBiquadFilter();
+    rainLp.type = 'lowpass'; rainLp.frequency.value = 5200;
+    this.rainGain = ctx.createGain();
+    this.rainGain.gain.value = 0;
+    rainSrc.connect(rainHp).connect(rainLp).connect(this.rainGain).connect(this.master);
 
     // ---- 低频氛围 drone ----
     const drone = ctx.createOscillator();
@@ -702,6 +714,15 @@ export class HorrorAudio {
   }
 
   /** 闪电后雷声：低频轰隆 + 初裂，躲柜/暂停闷响 */
+  /** 雨声强弱 0..1（学校室外 1/室内闷 0.28/低画质 0） */
+  setRain(level: number) {
+    this.rainLevel = level;
+    if (this.ctx && this.rainGain) {
+      this.rainGain.gain.setTargetAtTime(level * 0.055, this.ctx.currentTime, 0.6);
+    }
+  }
+  getRainLevel() { return this.rainLevel; }
+
   thunder(muffled = false) {
     if (!this.ctx) return;
     const pan = (Math.random() - 0.5) * 1.1;

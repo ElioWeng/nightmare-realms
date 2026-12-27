@@ -133,3 +133,35 @@ export function hospitalObjective(q: HospitalQuest): string {
   if (!q.gateOpen) return '冲 1F 后院救护车铁门，刷工牌长按卷帘门！';
   return '冲出去！';
 }
+
+/* ---------- SHE MUST LIVE 旧宅守夜 ---------- */
+export interface HouseQuest {
+  stage: number; // 0..4 逐时阶段 23:00->04:00
+  stageT: number; sanity: number; exorcised: boolean;
+  gateProgress: number; gateOpen: boolean; illusion: string; events: number;
+}
+export const emptyHouseQuest = (): HouseQuest => ({
+  stage: 0, stageT: 0, sanity: 100, exorcised: false,
+  gateProgress: 0, gateOpen: false, illusion: '', events: 0,
+});
+export const HOUSE_POINTS: QuestPoint[] = [
+  { id: 'houseNote', x: -4, y: 4.9, z: 4.5, label: '守夜须知' },
+  { id: 'exorcise', x: 2, y: 1.1, z: -6.6, label: '地下室驱魔节点' },
+  { id: 'houseGate', x: 0, y: 5.1, z: 15.4, label: '前院铁门' },
+  { id: 'fakeDoor', x: -7, y: 5.1, z: 1, label: '客厅门' },
+];
+export const HOUSE_CLOCK = ['23:00', '00:00', '01:00', '02:00', '03:00', '04:00'];
+export function houseObjective(q: HouseQuest): string {
+  if (q.gateOpen) return '守夜 · 铁门已开';
+  if (q.stage >= 4 && q.exorcised) return '守夜 04:00 · 冲前院铁门长按推开';
+  if (q.stage >= 4) return '守夜 04:00 · 去地下室完成驱魔节点';
+  return `守夜 ${HOUSE_CLOCK[q.stage]} · 撑过这一小时（理智 ${Math.round(q.sanity)}）${q.exorcised ? ' · 驱魔已完成' : ' · 可去地下室驱魔'}`;
+}
+export function houseJournal(q: HouseQuest): JournalEntry[] {
+  const out: JournalEntry[] = [{
+    id: 'houseNote', title: '守夜须知',
+    text: '撑到 04:00。她会敲门、学人影、让灯闪——多半是假的。\n真威胁有心跳和脚步声；对假象互动会掉理智。\n地下室祭台可驱魔，完成后 04:00 前院铁门解锁。',
+  }];
+  if (q.exorcised) out.push({ id: 'exorcise', title: '驱魔节点', text: '祭台冷火已燃。撑到 04:00，冲前院铁门。' });
+  return out;
+}

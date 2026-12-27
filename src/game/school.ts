@@ -1084,7 +1084,7 @@ export function buildSchool(b: Builder): CastleData {
 
   // ---------- 灰尘 ----------
   const dust = (() => {
-    const N = 180; // Ma 12-27:浮尘太密太亮像雪,大幅减量
+    const N = 0; // Ma 12-27晚:107开门房间内仍满是白点,浮尘彻底关掉
     const pos = new Float32Array(N * 3);
     for (let i = 0; i < N; i++) {
       pos[i * 3] = -29 + Math.random() * 58;
@@ -1784,7 +1784,7 @@ export function buildSchool(b: Builder): CastleData {
           float vFade = smoothstep(0.15, 1.1, h) * smoothstep(3.6, 2.6, h);
           vec3 viewDir = normalize(cameraPosition - vWorld);
           float rim = abs(dot(normalize(vNormal), viewDir));
-          float a = vFade * pow(rim, 1.6) * 0.07;
+          float a = vFade * pow(rim, 1.6) * 0.032;
           gl_FragColor = vec4(uColor, a);
         }`,
     }), fxGroup);
@@ -1894,7 +1894,7 @@ export function buildSchool(b: Builder): CastleData {
     }), fxGroup);
     // 光束浮尘：只撒走廊体积内（手电/灯下可见）
     {
-      const N = 320; // Ma 12-27:光束浮尘减量,只微弱可见
+      const N = 0; // Ma 12-27晚:光束浮尘一并关掉,不留白点
       const pos = new Float32Array(N * 3);
       for (let i = 0; i < N; i++) {
         const f = Math.floor(rnd() * FLOORS);
@@ -2052,7 +2052,116 @@ export function buildSchool(b: Builder): CastleData {
       }
     }
     merged(ceilStains, m.stain, b.group);
+
+    // 写实第三轮:墙面污渍/水痕贴花打散贴图重复(走廊双墙,避门洞)
+    {
+      const decals: THREE.BufferGeometry[] = [];
+      const doorXs = ROOMS.filter((r) => r.door.z < -7 && r.door.z > -13).map((r) => r.door.x);
+      for (let f = 0; f < FLOORS; f++) {
+        for (let i = 0; i < 34; i++) {
+          const x = -28 + rnd() * 56;
+          if (doorXs.some((dx) => Math.abs(dx - x) < 1.4)) continue;
+          const northWall = rnd() < 0.5;
+          push(decals, new THREE.PlaneGeometry(0.9 + rnd() * 2.2, 0.7 + rnd() * 1.9),
+            x, f * F + 0.5 + rnd() * 2.6, northWall ? -11.34 : -8.16,
+            0, northWall ? 0 : Math.PI, (rnd() - 0.5) * 0.2);
+        }
+        for (const sx of [-1, 1]) for (let i = 0; i < 12; i++) {
+          const z = -6 + rnd() * 19;
+          push(decals, new THREE.PlaneGeometry(0.9 + rnd() * 2, 0.7 + rnd() * 1.8),
+            sx * 21.5 + (rnd() < 0.5 ? -1.34 : 1.34), f * F + 0.5 + rnd() * 2.6, z,
+            0, rnd() < 0.5 ? Math.PI / 2 : -Math.PI / 2, (rnd() - 0.5) * 0.2);
+        }
+      }
+      merged(decals, m.stain, b.group);
+      // 天花管道+电线:走廊顶双管+垂线(合并零碰撞)
+      const pipes: THREE.BufferGeometry[] = [];
+      for (let f = 0; f < FLOORS; f++) {
+        for (const dz of [-10.9, -8.6]) {
+          push(pipes, new THREE.CylinderGeometry(0.055, 0.055, 58, 8), 0, f * F + 3.42, dz, 0, 0, Math.PI / 2);
+        }
+        for (const sx of [-21.5]) {
+          push(pipes, new THREE.CylinderGeometry(0.05, 0.05, 22, 8), sx - 1.1, f * F + 3.42, 3.5, Math.PI / 2, 0, 0);
+          push(pipes, new THREE.CylinderGeometry(0.05, 0.05, 22, 8), -sx + 1.1, f * F + 3.42, 3.5, Math.PI / 2, 0, 0);
+        }
+        for (let i = 0; i < 9; i++) { // 垂落电线
+          const x = -26 + rnd() * 52, len = 0.4 + rnd() * 0.9;
+          push(pipes, new THREE.CylinderGeometry(0.012, 0.012, len, 5),
+            x, f * F + 3.55 - len / 2, -9.75 + (rnd() - 0.5) * 2, (rnd() - 0.5) * 0.35, 0, (rnd() - 0.5) * 0.35);
+        }
+      }
+      merged(pipes, m.iron, b.group);
+      // 地面磨损路径:走廊中央人流磨亮/磨黑带(半透明长条分段错位)
+      const wear: THREE.BufferGeometry[] = [];
+      for (let f = 0; f < FLOORS; f++) {
+        for (let x = -27; x < 27; x += 3.1) {
+          push(wear, new THREE.PlaneGeometry(3.2, 1.15 + rnd() * 0.5),
+            x + (rnd() - 0.5) * 0.4, f * F + 0.055, -9.75 + (rnd() - 0.5) * 0.35, -Math.PI / 2, 0, (rnd() - 0.5) * 0.06);
+        }
+        for (const sx of [-21.5, 21.5]) for (let z = -6; z < 13; z += 3.1) {
+          push(wear, new THREE.PlaneGeometry(1.1 + rnd() * 0.4, 3.2),
+            sx + (rnd() - 0.5) * 0.3, f * F + 0.055, z, -Math.PI / 2, 0, (rnd() - 0.5) * 0.06);
+        }
+      }
+      merged(wear, new THREE.MeshStandardMaterial({
+        color: 0x14181a, roughness: 0.25, metalness: 0.05, transparent: true, opacity: 0.34,
+        depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1,
+      }), fxGroup);
+      // 房间杂物密度:书堆/纸箱/倒椅影(贴墙,避门)
+      const clutter: THREE.BufferGeometry[] = [];
+      for (const r of ROOMS) {
+        if (r.type === 'toilet') continue;
+        const y = r.floor * F;
+        for (let i = 0; i < 4; i++) {
+          const px = r.x0 + 0.7 + rnd() * Math.max(1, (r.x1 - r.x0 - 1.4));
+          const pz = (rnd() < 0.5 ? r.z0 + 0.55 : r.z1 - 0.55);
+          if (Math.hypot(px - r.door.x, pz - r.door.z) < 1.8) continue;
+          push(clutter, new THREE.BoxGeometry(0.42, 0.16 + rnd() * 0.22, 0.32),
+            px, y + 0.12, pz, 0, rnd() * 3, 0);
+        }
+      }
+      merged(clutter, m.darkWood, b.group);
+    }
   }
+
+  // ---------- 学校下雨（Ma 12-27:室外中庭/操场/窗外下雨,室内不下）----------
+  const rain = (() => {
+    const N = 2600;
+    const pos = new Float32Array(N * 3);
+    const speeds = new Float32Array(N);
+    // 室外区:中庭(-20..20,-8..15) 操场(-30..30,15..56) 北立面外(-32..32,-26..-19) 东西外侧
+    const zones: [number, number, number, number, number][] = [
+      [-20, 20, -8, 15, 0.42], [-30, 30, 15, 56, 0.34],
+      [-32, 32, -26, -19.2, 0.14], [-38, -30.2, -19, 15, 0.05], [30.2, 38, -19, 15, 0.05],
+    ];
+    for (let i = 0; i < N; i++) {
+      let r = Math.random(), z = zones[0];
+      for (const zn of zones) { if (r < zn[4]) { z = zn; break; } r -= zn[4]; }
+      pos[i * 3] = z[0] + Math.random() * (z[1] - z[0]);
+      pos[i * 3 + 1] = Math.random() * 22;
+      pos[i * 3 + 2] = z[2] + Math.random() * (z[3] - z[2]);
+      speeds[i] = 11 + Math.random() * 6;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    const cv = document.createElement('canvas'); cv.width = 16; cv.height = 64;
+    const ctx = cv.getContext('2d')!;
+    const gr = ctx.createLinearGradient(0, 0, 0, 64);
+    gr.addColorStop(0, 'rgba(190,210,230,0)');
+    gr.addColorStop(0.5, 'rgba(190,210,230,0.85)');
+    gr.addColorStop(1, 'rgba(190,210,230,0)');
+    ctx.fillStyle = gr; ctx.fillRect(7, 0, 2, 64);
+    const pts = new THREE.Points(geo, new THREE.PointsMaterial({
+      color: 0xaec6da, size: 0.15, map: new THREE.CanvasTexture(cv),
+      transparent: true, opacity: 0.42, depthWrite: false,
+    }));
+    pts.frustumCulled = false;
+    pts.userData.speeds = speeds;
+    pts.userData.top = 22;
+    b.group.add(pts);
+    return pts;
+  })();
+
   b.group.add(fxGroup);
 
   return {
@@ -2070,6 +2179,7 @@ export function buildSchool(b: Builder): CastleData {
     doorChains: gateChains,
     dust,
     fxGroup,
+    rain,
     auditMeshes,
     standables: b.standables,
   };

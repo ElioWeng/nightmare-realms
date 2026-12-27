@@ -1686,7 +1686,7 @@ export function buildHospital(b: Builder): CastleData {
   sign('急诊大门', 'EMERGENCY EXIT', 0, 3.05, 13.5, Math.PI, 1.9, 'red');
 
   // ---------- 灰尘粒子 ----------
-  const dustCount = 280; // Ma 12-27:浮尘减量
+  const dustCount = 0; // Ma 12-27晚:浮尘彻底关掉
   const dustPos = new Float32Array(dustCount * 3);
   for (let i = 0; i < dustCount; i++) {
     dustPos[i * 3] = (Math.random() - 0.5) * 18;

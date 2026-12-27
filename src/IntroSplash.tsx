@@ -18,6 +18,7 @@ const ACCENT: Record<MapId, { main: string; soft: string; glow: string }> = {
   // 医院：翠绿
   hospital: { main: '#34d399', soft: 'rgba(52, 211, 153, 0.30)', glow: 'rgba(16, 185, 129, 0.42)' },
   // 学校：午夜冷蓝紫
+  house: { main: '#a8c8dc', soft: 'rgba(168, 200, 220, 0.30)', glow: 'rgba(90, 140, 180, 0.45)' },
   school: { main: '#93a8e8', soft: 'rgba(147, 168, 232, 0.30)', glow: 'rgba(99, 102, 241, 0.45)' },
 };
 

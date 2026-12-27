@@ -49,7 +49,7 @@ export const CASTLE = {
  *  - castle：破败欧式古堡（默认），10 把黄铜钥匙 + 木质衣柜门缝
  *  - hospital：市立现代综合医院（废弃），68×28m 三层四角楼梯，10 张门禁卡 + 铁皮更衣柜百叶缝
  */
-export type MapId = 'castle' | 'hospital' | 'school';
+export type MapId = 'castle' | 'hospital' | 'school' | 'house';
 
 /** 难度：低=1 只女鬼 / 中=2 只 / 高=3 只（只改只数） */
 export type Difficulty = 'low' | 'mid' | 'high';
@@ -151,16 +151,36 @@ export const MAPS: Record<MapId, MapTheme> = {
     fogDensity: 0.029, // 雾加重：走廊纵深去饱和融化；中庭仰视 5 层立面仍可见
     hemiSky: 0x3d5a66, // 青绿冷天光（青橙调色阴影侧）
     hemiGround: 0x0d1214,
-    hemiIntensity: 0.4, // 环境光压低：靠走廊荧光灯光池+暖窗光+手电布光
+    hemiIntensity: 0.3, // 写实第三轮:暗部压暗,靠光池/手电层次：靠走廊荧光灯光池+暖窗光+手电布光
     lampColor: 0xd8ecff, // 走廊荧光灯冷白光池
     lampIntensity: 7.5, // decay=2：灯下形成一串衰减光池（原 3.4 太平）
     flashColor: 0xe4f0ff, // 手电冷白（学校）
     floors: 5,
   },
+  house: {
+    id: 'house',
+    name: 'SHE MUST LIVE · 旧宅守夜',
+    subtitle: 'SHE MUST LIVE · OLD HOUSE VIGIL',
+    tagline: '逐时守夜 23:00-04:00 · 真假幻觉辨别 · 地下室驱魔',
+    itemName: '理智',
+    itemUnit: '点',
+    hideName: '衣柜',
+    noteName: '守夜须知',
+    doorName: '前院铁门',
+    fogColor: 0x060b10,
+    fogDensity: 0.045,
+    hemiSky: 0x33454f,
+    hemiGround: 0x0b0e10,
+    hemiIntensity: 0.26,
+    lampColor: 0xbfe0f2,
+    lampIntensity: 3.2,
+    flashColor: 0xdcecf5,
+    floors: 3,
+  },
 };
 
 export function isMapId(v: unknown): v is MapId {
-  return v === 'castle' || v === 'hospital' || v === 'school';
+  return v === 'castle' || v === 'hospital' || v === 'school' || v === 'house';
 }
 
 /** 旧蓝图古堡两条楼梯平面范围（已停用，保留兼容） */

@@ -1789,7 +1789,7 @@ export function buildCastleNew(b: Builder): CastleData {
   }
 
   // ---------- 灰尘粒子 ----------
-  const dustCount = 350; // Ma 12-27:浮尘太密像雪,大幅减量
+  const dustCount = 0; // Ma 12-27晚:浮尘彻底关掉
   const dustPos = new Float32Array(dustCount * 3);
   for (let i = 0; i < dustCount; i++) {
     dustPos[i * 3] = (Math.random() - 0.5) * 18;

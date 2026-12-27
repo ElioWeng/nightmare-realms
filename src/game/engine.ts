@@ -18,8 +18,9 @@ import {
   type JournalEntry, type PuzzleCodes, type PuzzleFlags,
 } from './puzzle';
 import {
-  CASTLE_POINTS, HOSPITAL_POINTS, RELICS, RELIC_SPOTS, castleJournal, castleObjective,
-  emptyCastleQuest, emptyHospitalQuest, hospitalJournal, hospitalObjective, relicLayout,
+  CASTLE_POINTS, HOSPITAL_POINTS, HOUSE_POINTS, RELICS, RELIC_SPOTS, castleJournal, castleObjective,
+  emptyCastleQuest, emptyHospitalQuest, emptyHouseQuest, hospitalJournal, hospitalObjective,
+  houseJournal, houseObjective, relicLayout,
   type QuestPoint,
 } from './quest';
 
@@ -334,7 +335,9 @@ export class Game {
   private noisePulse = 0;
   private landNoiseHard = false;
   private landNoiseBig = false; // 高处坠落巨响（听觉半径 14m）
-  private landStun = 0; // 高处落地僵直计时
+  private landStun = 0;
+  private playerStuckT = 0; // Ma定规则:被堵卡住3秒不动直接穿过去
+  private playerStuckAnchor = { x: 0, z: 0 }; // 高处落地僵直计时
   private extraSobTimer = 3;
 
   // 光源
@@ -627,7 +630,7 @@ export class Game {
           uTime: { value: 0 },
           uExposure: { value: Game.BASE_EXPOSURE },
           uVignette: { value: 0.34 },
-          uGrain: { value: 0.024 },
+          uGrain: { value: 0.007 }, // Ma 12-27:暗部噪点像白点,大幅压低
           uGrade: { value: 1 }, // 调色强度：学校1 青橙 / 医院0.8 冷青 / 古堡0.6 暖冷（写实化三图统一）
           uTexel: { value: new THREE.Vector2(1 / 960, 1 / 540) },
         },
@@ -665,14 +668,23 @@ export class Game {
             color *= uExposure;
             if (uGrade > 0.05) {
               // 轻泛光：8 向采样高亮区（单 pass 近似 Bloom，低档后处理关=自动关）
-              vec3 glow = bright(vUv) * 0.22;
+              vec3 glow = bright(vUv) * 0.1; // Ma白点:泛光收敛防地面高光成团
               for (int i = 0; i < 8; i++) {
                 float a = float(i) * 0.785398;
                 vec2 dir = vec2(cos(a), sin(a));
-                glow += bright(vUv + dir * uTexel * 3.0) * 0.085;
-                glow += bright(vUv + dir * uTexel * 7.0) * 0.045;
+                glow += bright(vUv + dir * uTexel * 3.0) * 0.04;
+                glow += bright(vUv + dir * uTexel * 7.0) * 0.02;
               }
               color += glow;
+            }
+            // 横向眩光(变形镜头近似):高亮区水平拉丝
+            if (uGrade > 0.05) {
+              vec3 streak = vec3(0.0);
+              for (int i = 1; i <= 4; i++) {
+                float o = float(i) * uTexel.x * 6.0;
+                streak += bright(vUv + vec2(o, 0.0)) + bright(vUv - vec2(o, 0.0));
+              }
+              color += streak * 0.028 * vec3(0.75, 0.88, 1.05);
             }
             color = clamp((color * (2.51 * color + 0.03))
               / (color * (2.43 * color + 0.59) + 0.14), 0.0, 1.0);
@@ -683,6 +695,7 @@ export class Game {
               color += (1.0 - smoothstep(0.0, 0.55, lum0)) * vec3(-0.006, 0.011, 0.016) * uGrade;
               color += smoothstep(0.45, 1.0, lum0) * vec3(0.032, 0.008, -0.024) * uGrade;
               color = mix(color, color * color * (3.0 - 2.0 * color), 0.16 * uGrade);
+              color = color * 0.965 + vec3(0.008, 0.012, 0.016); // 黑电平不死黑,冷青底
               color = clamp(color, 0.0, 1.0);
             }
             // 轻微暗角（App 层基础/危险/压迫暗角仍叠加其上）
@@ -723,6 +736,11 @@ export class Game {
     // 学校重效果组（湿反光/体积光/浮尘/暖窗）：高/最高档开，中/低档整组关保帧率；
     // 自适应降到 stage>=2 时也自动关
     if (this.castle?.fxGroup) this.castle.fxGroup.visible = stage <= 1;
+    if (this.castle?.rain) {
+      const total = this.castle.rain.geometry.attributes.position.count;
+      this.castle.rain.visible = stage < 4;
+      this.castle.rain.geometry.setDrawRange(0, stage <= 1 ? total : Math.floor(total * 0.4));
+    }
     const prSteps = stage <= 1 ? 0 : stage === 2 || stage === 3 ? 1 : stage - 2;
     this.pixelRatioCap = Math.max(1.0, Math.min(maxCap, maxCap - prSteps * 0.25));
     this.renderer.setPixelRatio(this.pixelRatioCap);
@@ -1084,7 +1102,9 @@ export class Game {
     this.setPhase('playing');
     const th = this.theme;
     const ghostTxt = `${this.ghosts.length} 只女鬼正在${MAPS[this.mapId].name}里飘荡`;
-    const questTxt = this.mapId === 'castle'
+    const questTxt = this.mapId === 'house'
+      ? '旧宅守夜：撑到 04:00，辨别真假幻觉，去地下室完成驱魔，再冲前院铁门'
+      : this.mapId === 'castle'
       ? '仪式献祭驱魔：去宴会大厅祭坛读石碑，辨认四件真遗物，逐件搬回祭坛点火净化，封印解除后冲外庭中央铁门'
       : '电力恢复与急救撤离：先去 1F 导诊台看疏散指引，恢复电力、取院长工牌与主控芯片，启动疏散程序后冲后院救护车铁门';
     this.showMessage(this.mapId === 'school'
@@ -2503,11 +2523,13 @@ export class Game {
   // ---------------- 古堡仪式 / 医院撤离 quest ----------------
   castleQ = emptyCastleQuest();
   hospQ = emptyHospitalQuest();
+  houseQ = emptyHouseQuest();
+  private houseEventT = 18;
   private questPropGroups = new Map<string, THREE.Group>();
   private altarFlames: THREE.Mesh[] = [];
 
   private questPoints(): QuestPoint[] {
-    return this.mapId === 'castle' ? CASTLE_POINTS : this.mapId === 'hospital' ? HOSPITAL_POINTS : [];
+    return this.mapId === 'castle' ? CASTLE_POINTS : this.mapId === 'hospital' ? HOSPITAL_POINTS : this.mapId === 'house' ? HOUSE_POINTS : [];
   }
 
   /** quest 道具模型（祭坛/遗物/医院道具，冷灰锈铁，无暖黄） */
@@ -2575,6 +2597,12 @@ export class Game {
           const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 2.9, 6), rust);
           bar.position.set(-1.4 + i * 0.47, 1.45, 0); g.add(bar);
         }
+      });
+    } else if (this.mapId === 'house') {
+      mk('houseNote', -4, 4.75, 4.5, (g) => {
+        const paper = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.03, 0.3),
+          new THREE.MeshStandardMaterial({ color: 0xcac4b2, roughness: 0.9 }));
+        g.add(paper);
       });
     } else {
       const steel = new THREE.MeshStandardMaterial({ color: 0x4c565e, roughness: 0.55, metalness: 0.65 });
@@ -2654,6 +2682,16 @@ export class Game {
       return q.carrying >= 0 ? `手里已携一件——先搬回祭坛（${relic.name}）`
         : `拾取${relic.name}（${relic.feature}）`;
     }
+    if (this.mapId === 'house') {
+      const q = this.houseQ;
+      if (id === 'houseNote') return '阅读守夜须知';
+      if (id === 'exorcise') return q.exorcised ? '驱魔节点已完成——撑到 04:00 冲前院铁门' : '长按交互驱魔（5 秒，她不会停）';
+      if (id === 'houseGate') return q.stage >= 4 && q.exorcised
+        ? `长按交互推开前院铁门（${Math.round(q.gateProgress * 100)}%）`
+        : '前院铁门锁死——撑到 04:00 并完成地下室驱魔';
+      if (id === 'fakeDoor') return q.illusion === 'knock' ? '门外有人敲门……开吗？（可能是假的）' : '客厅门';
+      return '';
+    }
     const q = this.hospQ;
     switch (id) {
       case 'guide': return '阅读导诊台疏散指引';
@@ -2691,6 +2729,19 @@ export class Game {
         this.pathTo(g, g.lastKnown.clone());
       }
     };
+    if (this.mapId === 'house') {
+      const q = this.houseQ;
+      if (id === 'houseNote') { read('守夜须知', '撑到 04:00。敲门、人影、灯闪多半是假的——对假象互动掉理智。真威胁有心跳脚步。地下室祭台驱魔，04:00 前院铁门解锁。'); changed = true; }
+      else if (id === 'fakeDoor') {
+        if (q.illusion === 'knock') {
+          q.illusion = ''; q.sanity = Math.max(0, q.sanity - 12);
+          this.showMessage('门外什么都没有——假敲门，理智 -12');
+          changed = true;
+        } else this.showMessage('门外安静得不正常');
+      }
+      if (changed) { this.applyQuestVisuals(); if (this.netRole === 'host') this.cb.onPuzzleSync?.(); this.pushHud(); }
+      return changed;
+    }
     if (this.mapId === 'castle') {
       const q = this.castleQ;
       if (id === 'stele') {
@@ -2823,6 +2874,52 @@ export class Game {
         if (this.netRole === 'host') this.cb.onPuzzleSync?.();
         this.pushHud();
       } else this.questHoldT = 0;
+    } else if (this.mapId === 'house') {
+      const q = this.houseQ;
+      if ((this.netRole as string) !== 'guest' && q.stage < 4) {
+        q.stageT += dt;
+        if (q.stageT >= 60) {
+          q.stageT = 0; q.stage++;
+          this.showMessage(q.stage >= 4 ? '04:00——天快亮了！完成驱魔后冲前院铁门' : `钟声敲过——现在是 ${['23:00','00:00','01:00','02:00','03:00','04:00'][q.stage]}，她更近了`);
+          this.audio.thunder(true);
+          if (this.netRole === 'host') this.cb.onPuzzleSync?.();
+          this.pushHud();
+        }
+        // 真假幻觉事件:假敲门/假人影/灯闪,阶段越高越频繁
+        this.houseEventT -= dt;
+        if (this.houseEventT <= 0) {
+          this.houseEventT = Math.max(9, 26 - q.stage * 4) + Math.random() * 10;
+          q.events++;
+          const kind = ['knock', 'figure', 'lamp'][q.events % 3];
+          q.illusion = kind;
+          if (kind === 'knock') { this.audio.lockedDoor(); this.showMessage('笃、笃、笃——客厅门外有人敲门（真假难辨）'); }
+          else if (kind === 'figure') { this.showMessage('走廊尽头站着一个人影……一眨眼又没了'); }
+          else { this.candleDim = Math.max(this.candleDim, 0.55); this.showMessage('灯光毫无征兆地闪了几下'); }
+          if (this.netRole === 'host') this.cb.onPuzzleSync?.();
+          this.pushHud();
+        }
+        if (q.sanity <= 0) { q.sanity = 35; this.showMessage('理智崩溃——她贴着耳边笑了一声，理智恢复少许'); for (const g of this.ghosts) { g.alert = 1; g.lastKnown.copy(this.player); if (g.state === 'patrol') this.setMonsterState(g, 'alert'); this.pathTo(g, this.player.clone()); } }
+      }
+      if (!q.exorcised && anyHoldNear(2, 0, -6.6, 2.6)) {
+        this.questHoldT += dt;
+        if (this.questHoldT >= 5) {
+          this.questHoldT = 0; q.exorcised = true;
+          this.showMessage('驱魔完成！祭台冷火燃起——撑到 04:00 冲前院铁门，她狂暴了');
+          this.alarmT = Math.max(this.alarmT, 40);
+          if (this.netRole === 'host') this.cb.onPuzzleSync?.();
+          this.pushHud();
+        }
+      } else if (q.stage >= 4 && q.exorcised && !q.gateOpen && anyHoldNear(0, 4, 15.4, 3)) {
+        q.gateProgress = Math.min(1, q.gateProgress + dt / 4);
+        if (q.gateProgress >= 1) {
+          q.gateOpen = true;
+          this.escapedExit = '前院铁门';
+          if (this.netRole === 'solo') this.forceWin();
+          else this.recordEscape(this.selfId, '前院铁门');
+        }
+        if (this.netRole === 'host') this.cb.onPuzzleSync?.();
+        this.pushHud();
+      } else this.questHoldT = 0;
     } else if (this.mapId === 'hospital') {
       const q = this.hospQ;
       if (q.console_ && !q.gateOpen && anyHoldNear(20, 0, 12.8, 3)) {
@@ -2866,10 +2963,8 @@ export class Game {
     }
     const sf = this.doorCodeCache.stair.get(id);
     if (sf !== undefined) {
-      if (sf <= 1) return !f.power;
-      if (sf === 2) return !f.safe204;
-      if (sf === 3) return !f.chem;
-      return !f.broadcast;
+      // Ma 12-27定规则:104合闸后每一层都可以去,2-5F楼梯门全解锁自由上下
+      return !f.power;
     }
     return false;
   }
@@ -2889,7 +2984,7 @@ export class Game {
       return `${code} 挂着锁，推不开`;
     }
     const sd = pz.stairDoorIds.find((x) => x.id === id);
-    if (sd) return sd.floor <= 1 ? '楼梯门禁断电锁死——先去 104 合闸' : sd.floor === 2 ? '3F 门禁——需要门禁卡（204 保险箱）' : sd.floor === 3 ? '4F 铁门——需要 4F 钥匙（305 危化品柜）' : '5F 铁门——先去 402 广播室听录音日志';
+    if (sd) return '楼梯门禁断电锁死——先去 104 合闸，合闸后每一层都可以去';
     return '锁着，推不开';
   }
 
@@ -3111,7 +3206,7 @@ export class Game {
           this.alarmT = 25;
           this.alarmAt.set(25, 0, -18);
           this.audio.alarm(this.mapId);
-          this.showMessage('合闸！应急灯全亮，2F 门禁解锁——警报把她引向 1F 了，快躲或快跑！');
+          this.showMessage('合闸！应急灯全亮，2-5F 楼梯全解锁、每一层都可以去——警报把她引向 1F 了，快躲或快跑！');
           if (this.netRole !== 'guest') {
             for (const g of this.ghosts) {
               if (g.state === 'chase') continue;
@@ -3271,14 +3366,15 @@ export class Game {
   }
 
   getPuzzleSync(): PuzzleFlags {
-    return { ...this.puzzle, qcastle: this.castleQ, qhosp: this.hospQ } as PuzzleFlags;
+    return { ...this.puzzle, qcastle: this.castleQ, qhosp: this.hospQ, qhouse: this.houseQ } as PuzzleFlags;
   }
 
   /** 客人应用房主解谜状态广播（线索本/门锁/道具全员一致） */
   applyPuzzleSync(flags: PuzzleFlags) {
-    const ext = flags as PuzzleFlags & { qcastle?: ReturnType<typeof emptyCastleQuest>; qhosp?: ReturnType<typeof emptyHospitalQuest> };
+    const ext = flags as PuzzleFlags & { qcastle?: ReturnType<typeof emptyCastleQuest>; qhosp?: ReturnType<typeof emptyHospitalQuest>; qhouse?: ReturnType<typeof emptyHouseQuest> };
     if (ext.qcastle) this.castleQ = { ...emptyCastleQuest(), ...ext.qcastle };
     if (ext.qhosp) this.hospQ = { ...emptyHospitalQuest(), ...ext.qhosp };
+    if (ext.qhouse) this.houseQ = { ...emptyHouseQuest(), ...ext.qhouse };
     if (this.mapId !== 'school') { this.applyQuestVisuals(); this.pushHud(); return; }
     const prev = this.puzzle;
     this.puzzle = { ...flags };
@@ -3286,7 +3382,7 @@ export class Game {
       this.alarmT = Math.max(this.alarmT, 30);
       this.showMessage('侧门推开了——全校警报，她狂暴了，冲操场中央铁门！');
     }
-    if (flags.power && !prev.power) this.showMessage('合闸了！应急灯亮，2F 门禁解锁');
+    if (flags.power && !prev.power) this.showMessage('合闸了！应急灯亮，2-5F 楼梯全解锁');
     if (flags.gateOpen && !prev.gateOpen) this.showMessage('操场中央铁门开了——冲出去！');
     if (flags.principal && !prev.principal) {
       const d501 = this.castle.puzzle?.doorIdByCode['501'];
@@ -3673,14 +3769,17 @@ export class Game {
     const [spawnX, spawnDz] = spawnOffsets[this.spawnIndex] ?? [0, 0];
     // 新古堡出生在城堡外前庭（0,0,22.6），面朝北仰视城堡，过吊桥从半升铁栅下进正门大厅
     // 医院出生在 1F 正门大厅（0,0,11.5），面朝北向大厅/走廊，急诊大门在身后南墙
-    this.player.set(spawnX, 0, this.mapId === 'castle' ? CASTLE_NEW.spawn.z + spawnDz
-      : this.mapId === 'school' ? 6.5 + spawnDz : 11.5 + spawnDz); // 学校出生中庭升旗台南侧
+    if (this.mapId === 'house') this.player.set(spawnX, 4, 4.5 + spawnDz); // 旧宅1F客厅守夜
+    else this.player.set(spawnX, 0, this.mapId === 'castle' ? CASTLE_NEW.spawn.z + spawnDz
+      : this.mapId === 'school' ? 6.5 + spawnDz : 11.5 + spawnDz);
     this.yaw = 0;
     this.pitch = 0;
     this.keysCollected = 0;
     this.puzzle = emptyPuzzle();
     this.castleQ = emptyCastleQuest();
     this.hospQ = emptyHospitalQuest();
+    this.houseQ = emptyHouseQuest();
+    this.houseEventT = 18;
     this.questHoldT = 0;
     this.uvOn = false;
     this.puzzlePad = '';
@@ -3966,7 +4065,8 @@ export class Game {
       this.hudJournal = this.mapId === 'school'
         ? journalEntries(this.puzzle, this.codes)
         : this.mapId === 'castle'
-          ? castleJournal(this.castleQ, this.ghostSpawnSeed) : hospitalJournal(this.hospQ);
+          ? castleJournal(this.castleQ, this.ghostSpawnSeed)
+          : this.mapId === 'house' ? houseJournal(this.houseQ) : hospitalJournal(this.hospQ);
     }
     return this.hudJournal;
   }
@@ -4045,7 +4145,7 @@ export class Game {
         exit,
       })),
       puzzle: this.mapId !== 'school' ? {
-        objective: this.mapId === 'castle' ? castleObjective(this.castleQ) : hospitalObjective(this.hospQ),
+        objective: this.mapId === 'castle' ? castleObjective(this.castleQ) : this.mapId === 'house' ? houseObjective(this.houseQ) : hospitalObjective(this.hospQ),
         journal: this.cachedJournal(),
         hasUv: false,
         uvOn: false,
@@ -4057,9 +4157,9 @@ export class Game {
              ...(this.hospQ.badge ? ['院长工牌'] : []),
              ...(this.hospQ.chip && !this.hospQ.console_ ? ['主控芯片'] : [])],
         pad: '' as const,
-        gateProgress: this.mapId === 'castle' ? this.castleQ.gateProgress : this.hospQ.gateProgress,
-        gateOpen: this.mapId === 'castle' ? this.castleQ.gateOpen : this.hospQ.gateOpen,
-        enraged: this.mapId === 'castle' ? this.castleQ.purified.length >= 4 : this.hospQ.console_,
+        gateProgress: this.mapId === 'castle' ? this.castleQ.gateProgress : this.mapId === 'house' ? this.houseQ.gateProgress : this.hospQ.gateProgress,
+        gateOpen: this.mapId === 'castle' ? this.castleQ.gateOpen : this.mapId === 'house' ? this.houseQ.gateOpen : this.hospQ.gateOpen,
+        enraged: this.mapId === 'castle' ? this.castleQ.purified.length >= 4 : this.mapId === 'house' ? this.houseQ.exorcised : this.hospQ.console_,
       } : {
         objective: puzzleObjective(this.puzzle),
         journal: this.cachedJournal(),
@@ -4386,6 +4486,33 @@ export class Game {
     if (this.keysDown.has(this.keybinds.right) || this.keysDown.has('ArrowRight')) ix += 1;
     const mag = Math.hypot(ix, iy);
     const moving = mag >= 0.05;
+    // 卡死3秒穿过:有移动输入却3秒没离开0.35m -> 沿移动方向穿过堵点落到空位
+    if (moving && this.grounded) {
+      if (Math.hypot(this.player.x - this.playerStuckAnchor.x, this.player.z - this.playerStuckAnchor.z) > 0.35) {
+        this.playerStuckAnchor = { x: this.player.x, z: this.player.z };
+        this.playerStuckT = 0;
+      } else {
+        this.playerStuckT += dt;
+        if (this.playerStuckT >= 3) {
+          this.playerStuckT = 0;
+          const fx = -Math.sin(this.yaw), fz = -Math.cos(this.yaw);
+          const rx = -fz, rz = fx;
+          const mx = fx * (iy / Math.max(1, mag)) + rx * (ix / Math.max(1, mag));
+          const mz = fz * (iy / Math.max(1, mag)) + rz * (ix / Math.max(1, mag));
+          for (const d of [1.2, 1.6, 2.0, 2.4, 0.8]) {
+            const tx = this.player.x + mx * d, tz = this.player.z + mz * d;
+            if (!this.collides(tx, tz, this.player.y)) {
+              this.player.x = tx; this.player.z = tz;
+              this.playerStuckAnchor = { x: tx, z: tz };
+              break;
+            }
+          }
+        }
+      }
+    } else {
+      this.playerStuckT = 0;
+      this.playerStuckAnchor = { x: this.player.x, z: this.player.z };
+    }
     let sprinting = false;
 
     if (moving) {
@@ -4508,6 +4635,9 @@ export class Game {
         if (this.mapId === 'hospital') {
           this.player.x = clamp(this.player.x, -HOSPITAL.halfW + 0.61, HOSPITAL.halfW - 0.61);
           this.player.z = clamp(this.player.z, -HOSPITAL.halfD + 0.61, HOSPITAL.halfD - 0.61);
+        } else if (this.mapId === 'house') {
+          this.player.x = clamp(this.player.x, -11.39, 11.39);
+          this.player.z = clamp(this.player.z, -7.39, 15.39);
         } else if (this.mapId === 'school') {
           // 学校含操场 z[-19,56]，铁门外撤离区到 58.5（旧代码误用古堡钳制把人拉回 z=23.39）
           this.player.x = clamp(this.player.x, -29.39, 29.39);
@@ -4938,6 +5068,7 @@ export class Game {
   ghostActive(): boolean {
     if (this.mapId === 'school') return this.puzzle.power;
     if (this.mapId === 'castle') return this.castleQ.awake;
+    if (this.mapId === 'house') return this.houseQ.stage >= 1 || this.houseQ.exorcised;
     return this.hospQ.power;
   }
 
@@ -5379,7 +5510,7 @@ export class Game {
           // 原地不动）：累计卡死 >6 秒且玩家看不见/离得远时，飘移到最近航点重新规划；
           // 玩家正看着时不瞬移，继续绕行脱困保公平
           g.stuckEscapeT += 1.2;
-          if (g.stuckEscapeT > 6) {
+          if (g.stuckEscapeT >= 3) { // Ma定规则:卡住3秒直接穿过去脱困
             const dPlayer = g.pos.distanceTo(this.player);
             const seen = dPlayer < 14 && hasLineOfSight(this.castle.colliders,
               this.player.x, this.player.y, this.player.z, g.pos.x, g.pos.y, g.pos.z);
@@ -5391,7 +5522,7 @@ export class Game {
               if (g.state === 'patrol') this.pickPatrolTarget(g);
               else this.pathTo(g, g.lastKnown);
             } else {
-              g.stuckEscapeT = 3; // 被看着：等玩家移开视线再脱困
+              g.stuckEscapeT = 1.8; // 被看着也只再等一轮,满3秒穿门让路
             }
           }
           g.floatT = Math.max(g.floatT, 2.5);
@@ -5445,14 +5576,15 @@ export class Game {
     for (const tg of targets) {
       const horiz = Math.hypot(tg.pos.x - g.pos.x, tg.pos.z - g.pos.z);
       // 蹲在柜台/病床后隔着家具不抓；无遮挡贴脸 0.72m 照样抓
-      const clearPath = horiz < 0.9 && hasLineOfSight(
+      const clearPath = horiz < 1.1 && hasLineOfSight(
         this.castle.colliders,
         g.pos.x, g.pos.y, g.pos.z,
         tg.pos.x, tg.pos.y, tg.pos.z,
-        tg.crouch ? { coverHeight: 0.72 } : undefined,
+        { ...(tg.crouch ? { coverHeight: 0.72 } : {}), ignoreRoomDoors: true },
       );
+      // Ma 12-27:到女鬼脸上她都抓不到(门扇碰撞挡LOS+半径太小) -> 贴脸0.95m必抓
       const caught = Math.abs(tg.pos.y - g.pos.y) < 1.9 && clearPath
-        && !tg.hidden && horiz < 0.72;
+        && !tg.hidden && horiz < 0.95;
       if (caught && this.phase === 'playing' && this.invulnLeft(tg.id) <= 0) {
         if (this.netRole === 'solo') {
           this.forceGameOver(true); // 单人被抓仍直接突脸 Game Over
@@ -5568,6 +5700,26 @@ export class Game {
       this.player.z + Math.cos(t * 0.05) * 0.6,
     );
     this.castle.dust.rotation.y = t * 0.01;
+    // 学校下雨:雨丝下落循环;雨声室外响/室内闷;低画质档关雨声保帧率
+    if (this.castle.rain) {
+      const rp = this.castle.rain.geometry.attributes.position as THREE.BufferAttribute;
+      const speeds = this.castle.rain.userData.speeds as Float32Array;
+      const top = this.castle.rain.userData.top as number;
+      const arr = rp.array as Float32Array;
+      for (let i = 0; i < speeds.length; i++) {
+        arr[i * 3 + 1] -= speeds[i] * dt;
+        arr[i * 3] += dt * 1.1; // 斜雨
+        if (arr[i * 3 + 1] < 0) arr[i * 3 + 1] += top;
+      }
+      rp.needsUpdate = true;
+      const px = this.player.x, pz = this.player.z;
+      const outdoor = this.player.y < 2 && (
+        (px > -20 && px < 20 && pz > -8 && pz < 15)
+        || (pz >= 15 && pz < 56) || pz < -19 || Math.abs(px) > 30);
+      this.audio.setRain(this.qualityStage >= 4 ? 0 : outdoor ? 1 : 0.28);
+    } else {
+      this.audio.setRain(0);
+    }
 
     // 女鬼动画：漂浮起伏/歪头抽动/长发裙摆摆动/追击前倾双臂前伸
     for (const g of this.ghosts) {

@@ -4,6 +4,7 @@ import { CASTLE, STAIRS, type MapId } from './config';
 import { createMaterials, repeatMat, type CastleMaterials } from './textures';
 import { buildHospital, hospitalGroundCandidates } from './hospital';
 import { buildSchool, schoolGroundCandidates } from './school';
+import { buildHouse, houseGroundCandidates } from './house';
 import { buildCastleNew, castleGroundCandidates } from './castleNew';
 
 export interface Collider {
@@ -99,7 +100,8 @@ export interface CastleData {
   switchPoints?: SwitchPoint[]; // 合闸点
   alarmMats?: THREE.MeshStandardMaterial[]; // 警报灯材质（合闸后频闪）
   puzzle?: PuzzleData; // 学校 5 节点解谜（仅学校图）
-  fxGroup?: THREE.Group; // 重画质效果组（湿反光条/体积光/浮尘/暖窗光）：低/中档整组关保帧率
+  fxGroup?: THREE.Group; // 重画质效果组（湿反光条/体积光/暖窗光）：低/中档整组关保帧率
+  rain?: THREE.Points; // 学校室外雨丝（engine 下落动画+画质分档减量）
 }
 
 /** 学校解谜交互点（engine 状态机按 id 推进） */
@@ -231,6 +233,9 @@ export function groundCandidates(x: number, z: number, includeFurniture = true):
   }
   if (CURRENT_MAP === 'school') {
     return schoolGroundCandidates(x, z, STANDABLES, includeFurniture);
+  }
+  if (CURRENT_MAP === 'house') {
+    return houseGroundCandidates(x, z, STANDABLES, includeFurniture);
   }
   return hospitalGroundCandidates(x, z, STANDABLES, includeFurniture);
 }
@@ -781,7 +786,7 @@ export class Builder {
       map: this.glowTex, color: this.school ? 0xdcebff : 0xcfe8d8, transparent: true, opacity: 0.36,
       blending: THREE.AdditiveBlending, depthWrite: false,
     }));
-    glow.scale.set(2.3, 1.15, 1);
+    glow.scale.set(1.5, 0.75, 1); // Ma白点:灯光晕缩小减弱
     glow.position.y = -0.12;
     g.add(glow);
     this.group.add(g);
@@ -1063,25 +1068,43 @@ export class Builder {
     this.group.add(hoops);
   }
 
-  private _schoolDoorMat: THREE.MeshStandardMaterial | null = null;
+  private _schoolDoorMats: THREE.MeshStandardMaterial[] = [];
+  private _doorVariant = 0;
+  private _castleDoorMat: THREE.MeshStandardMaterial | null = null;
   private _schoolDoorTrim: THREE.MeshStandardMaterial | null = null;
   private _schoolDoorGlass: THREE.MeshStandardMaterial | null = null;
   private _doorPlateCache = new Map<string, THREE.MeshStandardMaterial>();
   /** 传统教学楼旧漆木门面：青灰绿油漆剥落露木、竖木纹、底部踢痕污渍（Ma 12-27 换门） */
-  private schoolDoorMat(): THREE.MeshStandardMaterial {
-    if (this._schoolDoorMat) return this._schoolDoorMat;
+  private schoolDoorMat(next = false): THREE.MeshStandardMaterial {
+    if (this._schoolDoorMats.length === 3 && !next) return this._schoolDoorMats[0];
+    if (this._schoolDoorMats.length === 3 && next) return this._schoolDoorMats[this._doorVariant++ % 3];
+    for (let variant = 0; variant < 3; variant++) {
     const cv = document.createElement('canvas'); cv.width = 256; cv.height = 512;
     const cx = cv.getContext('2d')!;
-    cx.fillStyle = '#41534d'; cx.fillRect(0, 0, 256, 512); // 褪色青灰绿漆
-    let seed = 7; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
-    for (let i = 0; i < 90; i++) { // 竖木纹/漆面色差
-      cx.fillStyle = `rgba(${30 + rnd() * 40},${45 + rnd() * 40},${42 + rnd() * 35},${0.12 + rnd() * 0.2})`;
-      cx.fillRect(rnd() * 256, 0, 1 + rnd() * 3, 512);
+    cx.fillStyle = ['#39434e', '#3d4752', '#363f4a'][variant]; cx.fillRect(0, 0, 256, 512); // 深灰蓝钢制平门(Ma参考图)
+    let seed = 7 + variant * 131; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    for (let i = 0; i < 260; i++) { // 钢面细噪/污渍云(无木纹)
+      cx.fillStyle = `rgba(${52 + rnd() * 30},${62 + rnd() * 30},${74 + rnd() * 30},${0.05 + rnd() * 0.1})`;
+      cx.beginPath(); cx.ellipse(rnd() * 256, rnd() * 512, 4 + rnd() * 26, 3 + rnd() * 16, rnd() * 3, 0, 7); cx.fill();
     }
-    for (let i = 0; i < 46; i++) { // 剥落露木
-      cx.fillStyle = `rgba(${105 + rnd() * 45},${78 + rnd() * 30},${48 + rnd() * 22},${0.5 + rnd() * 0.45})`;
-      const px = rnd() * 256, py = rnd() * 512;
-      cx.beginPath(); cx.ellipse(px, py, 3 + rnd() * 14, 2 + rnd() * 7, rnd() * 3, 0, 7); cx.fill();
+    for (let i = 0; i < 130; i++) { // 真实旧漆剥落:小片不规则、低饱和灰木色、多在边缘/下部,不再黄色椭圆斑
+      const edge = rnd();
+      const px = edge < 0.45 ? (rnd() < 0.5 ? rnd() * 26 : 230 + rnd() * 26) : rnd() * 256;
+      const py = edge < 0.45 ? rnd() * 512 : 300 + rnd() * 212;
+      const r = 1.5 + rnd() * 5;
+      cx.fillStyle = `rgba(${96 + rnd() * 26},${104 + rnd() * 24},${112 + rnd() * 24},${0.18 + rnd() * 0.3})`; // 钢面磨痕露银灰,无黄色
+      cx.beginPath();
+      for (let k = 0; k < 6; k++) {
+        const a = (k / 6) * Math.PI * 2, rr = r * (0.5 + rnd());
+        const vx = px + Math.cos(a) * rr, vy = py + Math.sin(a) * rr * 1.6;
+        if (k === 0) cx.moveTo(vx, vy); else cx.lineTo(vx, vy);
+      }
+      cx.closePath(); cx.fill();
+      cx.strokeStyle = 'rgba(18,24,22,0.35)'; cx.lineWidth = 0.7; cx.stroke();
+    }
+    for (let i = 0; i < 240; i++) { // 漆面刷痕/积灰细纹
+      cx.fillStyle = `rgba(${140 + rnd() * 40},${150 + rnd() * 35},${140 + rnd() * 30},${0.03 + rnd() * 0.06})`;
+      cx.fillRect(rnd() * 256, rnd() * 512, 1, 8 + rnd() * 42);
     }
     for (let i = 0; i < 60; i++) { // 划痕
       cx.strokeStyle = `rgba(20,26,24,${0.15 + rnd() * 0.3})`; cx.lineWidth = 1;
@@ -1097,94 +1120,62 @@ export class Builder {
     }
     const tex = new THREE.CanvasTexture(cv);
     tex.colorSpace = THREE.SRGBColorSpace;
-    this._schoolDoorMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.82, metalness: 0.05 });
-    this._schoolDoorTrim = new THREE.MeshStandardMaterial({ color: 0x42534e, roughness: 0.85, metalness: 0.05 });
+    this._schoolDoorMats.push(new THREE.MeshStandardMaterial({ map: tex, roughness: 0.74, metalness: 0.16 }));
+    }
+    this._schoolDoorTrim = new THREE.MeshStandardMaterial({ color: 0x9aa6b2, roughness: 0.38, metalness: 0.8 }); // 银色窗框/把手
     this._schoolDoorGlass = new THREE.MeshStandardMaterial({
-      color: 0x7e948c, roughness: 0.92, metalness: 0, transparent: true, opacity: 0.9,
-      emissive: 0x1e2a26, emissiveIntensity: 0.35, // 毛玻璃透微光
+      color: 0x10161e, roughness: 0.18, metalness: 0.35,
+      emissive: 0x0a1018, emissiveIntensity: 0.5, // 窄竖窗深色玻璃
     });
-    return this._schoolDoorMat;
+    return this._schoolDoorMats[this._doorVariant++ % 3];
   }
-  /** 传统教学楼门细节：上半毛玻璃窗格(2x3)+下半双镶板+中横档+球形锁+踢脚铁皮+合页+门牌 */
+  /** 学校钢门细节(Ma参考图):右侧窄竖长玻璃窗+银框/银色杠杆把手+钥匙孔/底部金属踢脚板/合页 */
   private schoolDoorDetail(pivot: THREE.Group, w: number, h: number, label?: string) {
+    void label; // 房号牌改挂门边墙上(roomDoor 处理)
     this.schoolDoorMat();
-    const trim = this._schoolDoorTrim!;
+    const silver = this._schoolDoorTrim!;
     const glass = this._schoolDoorGlass!;
-    const cx0 = w / 2 + 0.03; // 门扇中心 local x
-    const parts: THREE.BufferGeometry[] = [];
-    const box = (bw: number, bh: number, bd: number, x: number, y: number, z: number) => {
-      const g = new THREE.BoxGeometry(bw, bh, bd); g.translate(x, y, z); parts.push(g);
+    const cx0 = w / 2 + 0.03;
+    // 窄竖窗:右侧,银框+深色玻璃(双面)
+    const winX = w - 0.3, winW = 0.24, winY0 = 1.32, winY1 = h - 0.34;
+    const pane = new THREE.Mesh(new THREE.BoxGeometry(winW, winY1 - winY0, 0.085), glass);
+    pane.position.set(winX, (winY0 + winY1) / 2, 0); pivot.add(pane);
+    const frameParts: THREE.BufferGeometry[] = [];
+    const fb = (bw: number, bh: number, x: number, y: number) => {
+      const g = new THREE.BoxGeometry(bw, bh, 0.095); g.translate(x, y, 0); frameParts.push(g);
     };
+    fb(winW + 0.05, 0.035, winX, winY1 + 0.017);
+    fb(winW + 0.05, 0.035, winX, winY0 - 0.017);
+    fb(0.035, winY1 - winY0, winX - winW / 2 - 0.017, (winY0 + winY1) / 2);
+    fb(0.035, winY1 - winY0, winX + winW / 2 + 0.017, (winY0 + winY1) / 2);
+    pivot.add(new THREE.Mesh(mergeGeometries(frameParts)!, silver));
     for (const side of [1, -1]) {
-      const zf = side * 0.045; // 门扇面外凸框线
-      // 上半玻璃窗格外框 + 中竖档 + 两道横档 = 2列x3行毛玻璃
-      const gw = w - 0.34, gy0 = 1.38, gy1 = h - 0.18;
-      box(gw + 0.08, 0.07, 0.03, cx0, gy1, zf);
-      box(gw + 0.08, 0.07, 0.03, cx0, gy0, zf);
-      box(0.07, gy1 - gy0, 0.03, cx0 - gw / 2, (gy0 + gy1) / 2, zf);
-      box(0.07, gy1 - gy0, 0.03, cx0 + gw / 2, (gy0 + gy1) / 2, zf);
-      box(0.045, gy1 - gy0, 0.028, cx0, (gy0 + gy1) / 2, zf);
-      for (const fy of [1 / 3, 2 / 3]) box(gw, 0.045, 0.028, cx0, gy0 + (gy1 - gy0) * fy, zf);
-      // 中横档（玻璃与镶板分界，球锁同高带）
-      box(w - 0.08, 0.1, 0.032, cx0, 1.28, zf);
-      // 下半双镶板框线
-      for (const py of [0.92, 0.48]) {
-        const pw = w - 0.36, ph = 0.34;
-        box(pw, 0.05, 0.026, cx0, py + ph / 2, zf);
-        box(pw, 0.05, 0.026, cx0, py - ph / 2, zf);
-        box(0.05, ph, 0.026, cx0 - pw / 2, py, zf);
-        box(0.05, ph, 0.026, cx0 + pw / 2, py, zf);
-      }
-    }
-    const trimMesh = new THREE.Mesh(mergeGeometries(parts)!, trim);
-    trimMesh.castShadow = true; pivot.add(trimMesh);
-    // 毛玻璃整片（窗格框后）
-    const gw = w - 0.34, gy0 = 1.38, gy1 = h - 0.18;
-    const pane = new THREE.Mesh(new THREE.BoxGeometry(gw, gy1 - gy0, 0.02), glass);
-    pane.position.set(cx0, (gy0 + gy1) / 2, 0); pivot.add(pane);
-    // 踢脚铁皮（磨损锈边）正反面
-    for (const side of [1, -1]) {
-      const kick = new THREE.Mesh(new THREE.BoxGeometry(w - 0.14, 0.24, 0.015),
-        new THREE.MeshStandardMaterial({ color: 0x555c58, roughness: 0.6, metalness: 0.55 }));
-      kick.position.set(cx0, 0.14, side * 0.052); pivot.add(kick);
-      // 球形锁：锁座圆盘 + 球把手 + 钥匙孔
-      const plate = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.02, 14), this.mats.brass);
-      plate.rotation.x = Math.PI / 2;
-      plate.position.set(w - 0.14, 1.05, side * 0.055); pivot.add(plate);
-      const knob = new THREE.Mesh(new THREE.SphereGeometry(0.042, 14, 10), this.mats.brass);
-      knob.position.set(w - 0.14, 1.05, side * 0.105); knob.castShadow = true; pivot.add(knob);
-      const keyhole = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.012, 8),
-        new THREE.MeshStandardMaterial({ color: 0x14161a, roughness: 0.7 }));
+      // 底部金属踢脚板
+      const kick = new THREE.Mesh(new THREE.BoxGeometry(w - 0.1, 0.26, 0.015),
+        new THREE.MeshStandardMaterial({ color: 0x6a747e, roughness: 0.42, metalness: 0.75 }));
+      kick.position.set(cx0, 0.15, side * 0.052); pivot.add(kick);
+      // 银色杠杆把手:圆座+横杆+钥匙孔(把手下方)
+      const rose = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, 0.02, 16), silver);
+      rose.rotation.x = Math.PI / 2;
+      rose.position.set(w - 0.16, 1.06, side * 0.055); pivot.add(rose);
+      const lever = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.013, 0.17, 10), silver);
+      lever.rotation.z = Math.PI / 2;
+      lever.position.set(w - 0.24, 1.06, side * 0.095); lever.castShadow = true; pivot.add(lever);
+      const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.05, 8), silver);
+      neck.rotation.x = Math.PI / 2;
+      neck.position.set(w - 0.16, 1.06, side * 0.078); pivot.add(neck);
+      const keyRose = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.016, 14), silver);
+      keyRose.rotation.x = Math.PI / 2;
+      keyRose.position.set(w - 0.16, 0.95, side * 0.052); pivot.add(keyRose);
+      const keyhole = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.02, 8),
+        new THREE.MeshStandardMaterial({ color: 0x0c0e12, roughness: 0.7 }));
       keyhole.rotation.x = Math.PI / 2;
-      keyhole.position.set(w - 0.14, 0.965, side * 0.052); pivot.add(keyhole);
+      keyhole.position.set(w - 0.16, 0.95, side * 0.058); pivot.add(keyhole);
     }
-    // 合页三只（铰链侧）
-    for (const hy of [0.35, 1.25, 2.1]) {
-      const hinge = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.14, 0.03), this.mats.iron);
-      hinge.position.set(0.05, hy, 0.05); pivot.add(hinge);
-    }
-    // 门牌（搪瓷小牌，门扇上横档中央正面）
-    if (label) {
-      let mat = this._doorPlateCache.get(label);
-      if (!mat) {
-        const cv = document.createElement('canvas'); cv.width = 256; cv.height = 96;
-        const c2 = cv.getContext('2d')!;
-        c2.fillStyle = '#d8d4c4'; c2.fillRect(0, 0, 256, 96);
-        c2.strokeStyle = '#5a6058'; c2.lineWidth = 6; c2.strokeRect(4, 4, 248, 88);
-        c2.fillStyle = '#23282a'; c2.textAlign = 'center';
-        c2.font = 'bold 44px sans-serif';
-        c2.fillText(label, 128, 62);
-        for (let i = 0; i < 14; i++) { // 锈渍
-          c2.fillStyle = `rgba(110,74,44,${0.15 + Math.random() * 0.3})`;
-          c2.beginPath(); c2.arc(Math.random() * 256, Math.random() * 96, 2 + Math.random() * 7, 0, 7); c2.fill();
-        }
-        const tex = new THREE.CanvasTexture(cv);
-        tex.colorSpace = THREE.SRGBColorSpace;
-        mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55, metalness: 0.15 });
-        this._doorPlateCache.set(label, mat);
-      }
-      const plateMesh = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.13, 0.015), mat);
-      plateMesh.position.set(cx0, h - 0.09, 0.055); pivot.add(plateMesh);
+    // 合页两只(铰链侧,参考图上下)
+    for (const hy of [0.42, h - 0.5]) {
+      const hinge = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.16, 10), silver);
+      hinge.position.set(0.045, hy, 0.05); pivot.add(hinge);
     }
   }
 
@@ -1209,7 +1200,7 @@ export class Builder {
     const baseRy = Math.atan2(-nx, -nz); // 本地 +X 对齐切线
     pivot.rotation.y = baseRy + swing * initialAnim * 1.85;
     pivot.userData.baseRy = baseRy;
-    const h = this.hosp ? 2.35 : this.school ? 2.45 : 2.7;
+    const h = this.hosp ? 2.43 : this.school ? 2.48 : 2.78; // 贴门洞高(医院2.45/学校2.5/古堡2.8),封门上方缝隙
     const w = width - 0.06;
     const geos: THREE.BufferGeometry[] = [];
     const slab = new THREE.BoxGeometry(w, h, 0.07);
@@ -1218,31 +1209,74 @@ export class Builder {
     if (this.hosp || this.school) {
       const kick = new THREE.BoxGeometry(w - 0.1, 0.32, 0.09);
       kick.translate(w / 2 + 0.03, 0.18, 0); geos.push(kick);
-    } else {
-      for (const by of [0.45, h / 2, h - 0.45]) { // 铁带
-        const band = new THREE.BoxGeometry(w - 0.04, 0.14, 0.095);
-        band.translate(w / 2 + 0.03, by, 0); geos.push(band);
-      }
-      for (let i = 0; i < 4; i++) { // 竖木板缝（凸条）
-        const strip = new THREE.BoxGeometry(0.05, h - 0.1, 0.09);
-        strip.translate(0.12 + (i * w) / 4, h / 2, 0); geos.push(strip);
-      }
     }
-    const leaf = new THREE.Mesh(mergeGeometries(geos)!,
-      this.school ? this.schoolDoorMat() : this.hosp ? this.mats.wallLower : this.mats.darkWood);
+    const leafMat = this.school ? this.schoolDoorMat(true)
+      : this.hosp ? this.mats.wallLower
+      : (() => { // 古堡重木门:深色旧橡木,不再浅色木板
+          if (!this._castleDoorMat) {
+            this._castleDoorMat = this.mats.darkWood.clone();
+            this._castleDoorMat.color.setHex(0x4c3a28);
+            this._castleDoorMat.roughness = 0.94;
+          }
+          return this._castleDoorMat;
+        })();
+    const leaf = new THREE.Mesh(mergeGeometries(geos)!, leafMat);
     leaf.castShadow = true; leaf.receiveShadow = true;
     pivot.add(leaf);
     if (this.school) {
       this.schoolDoorDetail(pivot, w, h, label);
+      if (label) { // 房号牌:门边墙上深蓝牌白字+银条(Ma参考图)
+        let mat = this._doorPlateCache.get(label);
+        if (!mat) {
+          const cv = document.createElement('canvas'); cv.width = 256; cv.height = 128;
+          const c2 = cv.getContext('2d')!;
+          c2.fillStyle = '#1c2733'; c2.fillRect(0, 0, 256, 128);
+          c2.fillStyle = '#aeb9c4'; c2.fillRect(0, 100, 256, 16);
+          c2.fillStyle = '#e8eef4'; c2.textAlign = 'center';
+          c2.font = 'bold 56px sans-serif';
+          c2.fillText(label.replace(/[^0-9]/g, '') || label, 128, 72);
+          const tex = new THREE.CanvasTexture(cv);
+          tex.colorSpace = THREE.SRGBColorSpace;
+          mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.5, metalness: 0.3 });
+          this._doorPlateCache.set(label, mat);
+        }
+        const plateMesh = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.21, 0.02), mat);
+        plateMesh.position.set(x + tx * (width / 2 + 0.42) + nx * 0.14, y + 1.95, z + tz * (width / 2 + 0.42) + nz * 0.14);
+        plateMesh.rotation.y = Math.atan2(nx, nz);
+        this.group.add(plateMesh);
+      }
     } else if (this.hosp) { // 小窗（积灰玻璃）+ 把手
       const win = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.62, 0.09),
         new THREE.MeshStandardMaterial({ color: 0x2c3a36, roughness: 0.35, metalness: 0.2 }));
       win.position.set(w - 0.32, 1.62, 0); pivot.add(win);
       const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.3, 6), this.mats.brass);
       handle.rotation.z = Math.PI / 2; handle.position.set(w - 0.14, 1.05, 0.09); pivot.add(handle);
-    } else { // 铁环把手
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.09, 0.016, 6, 14), this.mats.iron);
-      ring.position.set(w - 0.18, 1.25, 0.09); pivot.add(ring);
+    } else { // 中世纪重木门:铁箍(独立铁材质,不再白色横条)+铆钉+双面铁环+铰链
+      const ironGeos: THREE.BufferGeometry[] = [];
+      for (const by of [0.42, h / 2, h - 0.42]) {
+        const band = new THREE.BoxGeometry(w - 0.02, 0.13, 0.105);
+        band.translate(w / 2 + 0.03, by, 0); ironGeos.push(band);
+        for (let i = 0; i < 6; i++) { // 铆钉
+          const stud = new THREE.SphereGeometry(0.028, 8, 6);
+          stud.translate(0.14 + (i * (w - 0.2)) / 5, by, 0.055); ironGeos.push(stud);
+          const stud2 = new THREE.SphereGeometry(0.028, 8, 6);
+          stud2.translate(0.14 + (i * (w - 0.2)) / 5, by, -0.055); ironGeos.push(stud2);
+        }
+      }
+      for (const hy of [0.42, h - 0.42]) { // 铰链叶
+        const hinge = new THREE.BoxGeometry(0.34, 0.09, 0.11);
+        hinge.translate(0.17, hy, 0); ironGeos.push(hinge);
+      }
+      const ironMesh = new THREE.Mesh(mergeGeometries(ironGeos)!, this.mats.iron);
+      ironMesh.castShadow = true;
+      pivot.add(ironMesh);
+      for (const sz of [1, -1]) { // 双面铁环把手+底座
+        const plate = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.03, 12), this.mats.iron);
+        plate.rotation.x = Math.PI / 2;
+        plate.position.set(w - 0.18, 1.32, sz * 0.055); pivot.add(plate);
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.095, 0.018, 7, 16), this.mats.iron);
+        ring.position.set(w - 0.18, 1.2, sz * 0.1); pivot.add(ring);
+      }
     }
     this.group.add(pivot);
     const collider: Collider = {
@@ -2696,6 +2730,11 @@ export function buildMap(mapId: MapId): CastleData {
   }
   if (mapId === 'school') {
     const data = buildSchool(b);
+    STANDABLES = data.standables;
+    return data;
+  }
+  if (mapId === 'house') {
+    const data = buildHouse(b);
     STANDABLES = data.standables;
     return data;
   }
@@ -4239,7 +4278,7 @@ export function buildMap(mapId: MapId): CastleData {
   }
 
   // ---------- 灰尘粒子（只在玩家附近 18m 内漂浮，engine 跟随玩家定位） ----------
-  const dustCount = 280; // Ma 12-27:浮尘减量(旧builder同步)
+  const dustCount = 0; // Ma 12-27晚:浮尘彻底关掉(旧builder同步)
   const dustPos = new Float32Array(dustCount * 3);
   for (let i = 0; i < dustCount; i++) {
     dustPos[i * 3] = (Math.random() - 0.5) * 18;
@@ -4604,18 +4643,18 @@ export function buildCastle(): CastleData {
 
 /** 按开合程度改写门碰撞：关/微开挡满门洞；半开以上缩到铰链侧贴墙条 */
 export function syncRoomDoorCollider(door: RoomDoor, anim: number) {
+  // Ma 12-27录屏:开门后碰撞只剩铰链小块,玩家能走进门扇镜头穿模。
+  // 改:碰撞=门扇当前角度线段的包围盒(铰链->门边),开/关/半开全程挡人。
   const c = door.collider;
-  if (anim < 0.3) {
-    const hw = Math.abs(door.nx) > 0.5 ? 0.14 : door.width / 2;
-    const hd = Math.abs(door.nz) > 0.5 ? 0.14 : door.width / 2;
-    c.minX = door.x - hw; c.maxX = door.x + hw;
-    c.minZ = door.z - hd; c.maxZ = door.z + hd;
-    c.blocksSight = true;
-  } else {
-    const tx = -door.nz, tz = door.nx;
-    const hx = door.x - tx * (door.width / 2), hz = door.z - tz * (door.width / 2);
-    c.minX = hx - 0.16; c.maxX = hx + 0.16;
-    c.minZ = hz - 0.16; c.maxZ = hz + 0.16;
-    c.blocksSight = false;
-  }
+  const tx = -door.nz, tz = door.nx;
+  const hx = door.x - tx * (door.width / 2), hz = door.z - tz * (door.width / 2);
+  const e = anim * anim * (3 - 2 * anim);
+  const baseRy = (door.pivot.userData.baseRy as number) ?? Math.atan2(-door.nx, -door.nz);
+  const th = baseRy + door.swing * e * 1.85;
+  const dx = Math.cos(th), dz = -Math.sin(th); // 本地+X(门扇展开方向)的世界方向
+  const ex = hx + dx * door.width, ez = hz + dz * door.width;
+  const pad = 0.1;
+  c.minX = Math.min(hx, ex) - pad; c.maxX = Math.max(hx, ex) + pad;
+  c.minZ = Math.min(hz, ez) - pad; c.maxZ = Math.max(hz, ez) + pad;
+  c.blocksSight = anim < 0.3;
 }

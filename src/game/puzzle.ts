@@ -73,7 +73,7 @@ export function journalEntries(f: PuzzleFlags, c: PuzzleCodes): JournalEntry[] {
   });
   if (f.fuse) out.push({
     id: 'fuse', title: '保险丝',
-    text: '铁皮箱里是一根保险丝。104 配电房的配电柜缺的正是这个——装上合闸，应急灯会亮，2F 门禁解锁。\n但警报声会把她惊醒，引到 1F。',
+    text: '铁皮箱里是一根保险丝。104 配电房的配电柜缺的正是这个——装上合闸，应急灯会亮，2-5F 楼梯门全解锁、每一层都可以去（推进房间仍各自上锁）。\n但警报声会把她惊醒，引到 1F。',
   });
   if (f.power) out.push({
     id: 'power', title: '合闸（104 配电房）',

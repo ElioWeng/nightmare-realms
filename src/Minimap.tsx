@@ -34,8 +34,8 @@ function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, data: Mini
   ctx.clearRect(0, 0, w, h);
   const pad = full ? 14 : 5;
   const ms = 1; // 新古堡真实坐标，不再缩放
-  const halfW = hospital ? HOSPITAL.halfW : school ? SCHOOL.halfW : CASTLE_NEW.halfW;
-  const halfD = hospital ? HOSPITAL.halfD : school ? SCHOOL.halfD : CASTLE_NEW.halfD;
+  const halfW = hospital ? HOSPITAL.halfW : school ? SCHOOL.halfW : mapId === 'house' ? 12 : CASTLE_NEW.halfW;
+  const halfD = hospital ? HOSPITAL.halfD : school ? SCHOOL.halfD : mapId === 'house' ? 12 : CASTLE_NEW.halfD;
   // 学校小地图默认只框教学楼 z[-19,19]（操场占位大片黑已裁掉）；
   // 玩家进操场或看大图时才展开到 z56
   const showPlayground = school && (full || data.player.z > 16);

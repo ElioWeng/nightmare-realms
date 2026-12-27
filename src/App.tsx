@@ -2771,7 +2771,7 @@ export default function App() {
             <div className="mt-3 rounded-2xl bg-white/[0.04] px-4 py-3">
               <span className="block text-left text-[15px] tracking-wider text-white/85">画质</span>
               <span className="mt-0.5 block text-left text-[11px] leading-4 text-white/45">
-                最高：全开但内存保护会自动降档防闪退；高：自适应保流畅（软件版默认）；中/低：优先帧率
+                最高：2K照片贴图+体积光/景深/接触阴影全开（切最高后刷新生效2K，内存保护防闪退）；高：自适应保流畅（软件版默认）；中/低：优先帧率
               </span>
               <div className="mt-2.5 grid grid-cols-4 gap-2" role="radiogroup" aria-label="画质档位">
                 {([['low', '低'], ['mid', '中'], ['high', '高'], ['max', '最高']] as const).map(([q, label]) => (

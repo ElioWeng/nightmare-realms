@@ -182,12 +182,24 @@ export interface PbrSet {
  */
 const texLoader = new THREE.TextureLoader();
 const pbrCache = new Map<string, PbrSet>();
+function storedQuality(): string | null {
+  try {
+    return localStorage.getItem('nightmare-quality3')
+      || localStorage.getItem('nightmare-quality4-android');
+  } catch { return null; }
+}
 function lowTexMode(): boolean {
   try {
     if (window.location.protocol === 'file:') return true;
-    const v = localStorage.getItem('nightmare-quality3')
-      || localStorage.getItem('nightmare-quality4-android');
-    return v === 'low';
+    return storedQuality() === 'low';
+  } catch { return false; }
+}
+/** 最高档：2K CC0 照片 PBR（color/normal 2048，rough/AO/metal 1024）。
+ *  贴图在建图时按存档画质加载，切到最高后刷新/重进生效（防中途爆内存）。 */
+function maxTexMode(): boolean {
+  try {
+    if (window.location.protocol === 'file:') return false;
+    return storedQuality() === 'max';
   } catch { return false; }
 }
 function loadTex(url: string, srgb = false): THREE.Texture {
@@ -207,16 +219,18 @@ export function pbrSet(slug: string): PbrSet {
   const cached = pbrCache.get(slug);
   if (cached) return cached;
   const low = lowTexMode();
+  const max = !low && maxTexMode();
   const set: PbrSet = {
-    map: loadTex(`textures/${slug}_color${low ? '512' : ''}.webp`, true),
-    normalMap: loadTex(`textures/${slug}_normal${low ? '512' : ''}.webp`),
-    roughnessMap: loadTex(`textures/${slug}_rough.webp`),
+    map: loadTex(`textures/${slug}_color${max ? '2k' : low ? '512' : ''}.webp`, true),
+    normalMap: loadTex(`textures/${slug}_normal${max ? '2k' : low ? '512' : ''}.webp`),
+    roughnessMap: loadTex(`textures/${slug}_rough${max ? '2k' : ''}.webp`),
   };
+  if (max) { set.map.anisotropy = 16; set.normalMap.anisotropy = 16; }
   if (AO_SETS.has(slug)) {
-    set.aoMap = loadTex(`textures/${slug}_ao.webp`);
+    set.aoMap = loadTex(`textures/${slug}_ao${max ? '2k' : ''}.webp`);
     set.aoMap.channel = 0;
   }
-  if (METAL_SETS.has(slug)) set.metalnessMap = loadTex(`textures/${slug}_metal.webp`);
+  if (METAL_SETS.has(slug)) set.metalnessMap = loadTex(`textures/${slug}_metal${max ? '2k' : ''}.webp`);
   pbrCache.set(slug, set);
   return set;
 }

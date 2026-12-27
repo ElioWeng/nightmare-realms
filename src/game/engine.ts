@@ -266,6 +266,12 @@ export class Game {
   /** 像素比上限：原生壳克制（横屏1.5/竖屏1.25）防 WKWebView 内存爆闪退；网页横2/竖1.5 */
   private prMaxCap() {
     const portrait = window.innerWidth < window.innerHeight;
+    // 最高档给强机拉满像素比（网页横2.5/竖2.0，原生壳克制一档防内存闪退，
+    // 自适应内存保护仍会掉帧降档）；默认高档不变，不卡死普通手机
+    if (this.qualityMode === 'max' && !this.isAndroidNative) {
+      return Math.min(window.devicePixelRatio || 1,
+        this.isNativeApp ? (portrait ? 1.5 : 1.75) : (portrait ? 2.0 : 2.5));
+    }
     return Math.min(window.devicePixelRatio || 1,
       this.isAndroidNative ? 1.0 : this.isNativeApp ? (portrait ? 1.25 : 1.5) : (portrait ? 1.5 : 2));
   }
@@ -388,6 +394,11 @@ export class Game {
   private uvOn = false;
   candleMode = false; // 旧宅手持红蜡烛(小光圈火焰闪烁),与手电切换
   private candleLight: THREE.PointLight | null = null;
+  private volCone: THREE.Mesh | null = null; // 手电/蜡烛体积光锥（最高/高档，丁达尔近似）
+  private volMat: THREE.ShaderMaterial | null = null;
+  private prevCamYaw = 0;
+  private prevCamPitch = 0;
+  private tmpUp = new THREE.Vector3(0, 1, 0);
   private candleRig: THREE.Group | null = null;
   private candleFlame: THREE.Mesh | null = null;
   private puzzlePad: '' | 'fuse' | 'safe' | 'chem' | 'lock501' | 'gate' = '';
@@ -556,6 +567,30 @@ export class Game {
     glow.position.y = 0.04; this.candleRig.add(glow);
     this.candleRig.visible = false;
     this.scene.add(this.candleRig);
+    // 体积光锥：加色混合锥体，shader 按视角/轴向衰减边缘（丁达尔近似，非真体积散射）
+    this.volMat = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide, fog: false,
+      uniforms: { uColor: { value: new THREE.Color(0xbfd4e8) }, uStrength: { value: 0.16 } },
+      vertexShader: `varying vec2 vUv; varying vec3 vN; varying vec3 vW;
+        void main(){ vUv=uv; vN=normalize(mat3(modelMatrix)*normal);
+          vec4 w=modelMatrix*vec4(position,1.0); vW=w.xyz;
+          gl_Position=projectionMatrix*viewMatrix*w; }`,
+      fragmentShader: `uniform vec3 uColor; uniform float uStrength;
+        varying vec2 vUv; varying vec3 vN; varying vec3 vW;
+        void main(){
+          vec3 V=normalize(cameraPosition-vW);
+          float rim=abs(dot(normalize(vN),V));
+          float axial=smoothstep(0.0,0.35,vUv.y)*(1.0-smoothstep(0.55,1.0,vUv.y));
+          float a=uStrength*axial*pow(rim,1.6);
+          gl_FragColor=vec4(uColor,a);
+        }`,
+    });
+    this.volCone = new THREE.Mesh(new THREE.ConeGeometry(3.1, 9, 24, 1, true), this.volMat);
+    this.volCone.frustumCulled = false;
+    this.volCone.renderOrder = 40;
+    this.volCone.visible = false;
+    this.scene.add(this.volCone);
 
     // 灯光池：全场只点亮最近 6 盏（古堡烛光 / 医院日光灯），控制光源数量
     for (let i = 0; i < 6; i++) {
@@ -651,10 +686,12 @@ export class Game {
       if (!this.renderer.capabilities.isWebGL2 || !canFloat) return;
       const size = new THREE.Vector2();
       this.renderer.getDrawingBufferSize(size);
+      const depthTex = new THREE.DepthTexture(Math.max(2, size.x), Math.max(2, size.y));
       this.postRT = new THREE.WebGLRenderTarget(Math.max(2, size.x), Math.max(2, size.y), {
         type: THREE.HalfFloatType,
-        samples: this.isNativeApp ? 2 : 4, // MSAA；原生壳降档省内存防闪退
+        samples: this.isNativeApp ? 2 : 4, // MSAA 抗锯齿；原生壳降档省内存防闪退
         depthBuffer: true,
+        depthTexture: depthTex, // 最高档 SSAO/景深近似读深度
         generateMipmaps: false,
         minFilter: THREE.LinearFilter,
         magFilter: THREE.LinearFilter,
@@ -670,6 +707,11 @@ export class Game {
           uGrain: { value: 0.007 }, // Ma 12-27:暗部噪点像白点,大幅压低
           uGrade: { value: 1 }, // 调色强度：学校1 青橙 / 医院0.8 冷青 / 古堡0.6 暖冷（写实化三图统一）
           uTexel: { value: new THREE.Vector2(1 / 960, 1 / 540) },
+          tDepth: { value: depthTex },
+          uMax: { value: 0 }, // 1=最高档全开（SSAO/景深/运动模糊/湿反射近似）
+          uVel: { value: new THREE.Vector2(0, 0) }, // 镜头角速度（运动模糊方向）
+          uNear: { value: 0.05 },
+          uFar: { value: 90 },
         },
         vertexShader: /* glsl */`
           varying vec2 vUv;
@@ -685,7 +727,23 @@ export class Game {
           uniform float uGrain;
           uniform float uGrade;
           uniform vec2 uTexel;
+          uniform sampler2D tDepth;
+          uniform float uMax;
+          uniform vec2 uVel;
+          uniform float uNear;
+          uniform float uFar;
           varying vec2 vUv;
+          float linDepth(vec2 uv) {
+            float d = texture2D(tDepth, uv).x;
+            return (uNear * uFar) / (uFar - d * (uFar - uNear));
+          }
+          vec3 sceneCA(vec2 uv) {
+            vec2 caDir = (uv - 0.5) * 0.0035 * uGrade * (1.0 + uMax * 0.7);
+            return vec3(
+              texture2D(tDiffuse, uv + caDir).r,
+              texture2D(tDiffuse, uv).g,
+              texture2D(tDiffuse, uv - caDir).b);
+          }
           float hash(vec2 p) {
             return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
           }
@@ -695,12 +753,41 @@ export class Game {
             return c * smoothstep(0.85, 1.9, l); // 只让灯管/暖窗等高亮溢出
           }
           void main() {
-            // 轻微色差：只在画面边缘错开红/蓝通道（镜头感，不糊中心）
-            vec2 caDir = (vUv - 0.5) * 0.0035 * uGrade;
-            vec3 color = vec3(
-              texture2D(tDiffuse, vUv + caDir).r,
-              texture2D(tDiffuse, vUv).g,
-              texture2D(tDiffuse, vUv - caDir).b);
+            vec3 color = sceneCA(vUv);
+            if (uMax > 0.5) {
+              // 景深近似：以画面中心深度为焦平面，离焦越远采样半径越大（8 tap 泊松）
+              float depth = linDepth(vUv);
+              float focus = max(linDepth(vec2(0.5)), 3.0);
+              float coc = clamp(abs(depth - focus) / max(focus, 1.0), 0.0, 1.0);
+              coc = smoothstep(0.35, 1.0, coc) * 2.2; // 克制景深,过强像糊屏
+              // 运动模糊近似：沿镜头转动方向拖尾采样
+              vec2 vel = clamp(uVel, vec2(-0.03), vec2(0.03));
+              vec3 acc = color; float wsum = 1.0;
+              for (int i = 0; i < 8; i++) {
+                float a = float(i) * 0.785398;
+                vec2 off = vec2(cos(a), sin(a)) * uTexel * coc;
+                off += vel * (float(i) / 8.0 - 0.5);
+                acc += sceneCA(vUv + off); wsum += 1.0;
+              }
+              color = acc / wsum;
+              // SSAO/接触阴影近似：深度环采样，邻居更近=凹角/接触处压暗
+              float occ = 0.0;
+              float rad = clamp(26.0 / max(depth, 1.0), 2.0, 14.0);
+              for (int i = 0; i < 8; i++) {
+                float a = float(i) * 0.785398 + 0.39;
+                vec2 off = vec2(cos(a), sin(a)) * uTexel * rad;
+                float nd = linDepth(vUv + off);
+                occ += smoothstep(0.06, 0.9, depth - nd)
+                     * (1.0 - smoothstep(0.9, 2.6, depth - nd));
+              }
+              color *= 1.0 - clamp(occ / 8.0, 0.0, 1.0) * 0.5;
+              // 湿地面反射近似（非真 SSR）：画面下半取上方高亮纵向拉丝映在地面
+              if (vUv.y < 0.52 && depth < 26.0) {
+                vec2 ruv = vec2(vUv.x + sin(vUv.y * 90.0) * uTexel.x * 2.0,
+                                vUv.y + (0.52 - vUv.y) * 0.85);
+                color += bright(ruv) * 0.10 * smoothstep(0.52, 0.18, vUv.y);
+              }
+            }
             // ACES Filmic（与 three 内置同曲线）+ 曝光校准
             color *= uExposure;
             if (uGrade > 0.05) {
@@ -712,7 +799,7 @@ export class Game {
                 glow += bright(vUv + dir * uTexel * 3.0) * 0.04;
                 glow += bright(vUv + dir * uTexel * 7.0) * 0.02;
               }
-              color += glow;
+              color += glow * (1.0 + uMax * 0.9);
             }
             // 横向眩光(变形镜头近似):高亮区水平拉丝
             if (uGrade > 0.05) {
@@ -728,11 +815,11 @@ export class Game {
             {
               // 电影调色（强度 uGrade）：阴影偏青、高光偏暖、降饱和、轻对比 S 曲线
               float lum0 = dot(color, vec3(0.2126, 0.7152, 0.0722));
-              color = mix(vec3(lum0), color, 1.0 - 0.14 * uGrade);
+              color = mix(vec3(lum0), color, 1.0 - (0.14 + uMax * 0.13) * uGrade); // 最高档再去饱和去塑料感
               color += (1.0 - smoothstep(0.0, 0.55, lum0)) * vec3(-0.006, 0.011, 0.016) * uGrade;
               color += smoothstep(0.45, 1.0, lum0) * vec3(0.032, 0.008, -0.024) * uGrade;
               color = mix(color, color * color * (3.0 - 2.0 * color), 0.16 * uGrade);
-              color = color * 0.965 + vec3(0.008, 0.012, 0.016); // 黑电平不死黑,冷青底
+              color = color * (0.965 - uMax * 0.02) + vec3(0.008, 0.012, 0.016) * (1.0 - uMax * 0.45); // 黑电平不死黑,最高档更沉
               color = clamp(color, 0.0, 1.0);
             }
             // 轻微暗角（App 层基础/危险/压迫暗角仍叠加其上）
@@ -781,7 +868,8 @@ export class Game {
     const prSteps = stage <= 1 ? 0 : stage === 2 || stage === 3 ? 1 : stage - 2;
     this.pixelRatioCap = Math.max(1.0, Math.min(maxCap, maxCap - prSteps * 0.25));
     this.renderer.setPixelRatio(this.pixelRatioCap);
-    const shadowSize = stage >= 3 || this.isNativeApp ? 512 : 1024;
+    const shadowSize = stage >= 3 || this.isNativeApp ? 512
+      : this.qualityMode === 'max' && stage === 0 ? 2048 : 1024; // 最高档软阴影高分辨率
     if (this.flashlight && this.flashlight.shadow.mapSize.x !== shadowSize) {
       this.flashlight.shadow.mapSize.set(shadowSize, shadowSize);
       if (this.flashlight.shadow.map) {
@@ -794,6 +882,20 @@ export class Game {
       this.renderer.getDrawingBufferSize(size);
       this.postRT.setSize(Math.max(2, size.x), Math.max(2, size.y));
     }
+    // 最高档：环境反射+Baked AO 强度拉满（真实反射/接触感）；其余档回落
+    const maxOn = this.qualityMode === 'max' && stage === 0;
+    this.scene.environmentIntensity = maxOn ? 0.42 : 0.26;
+    if (this.volCone) this.volCone.visible = stage <= 1 && this.phase === 'playing';
+    if (this.castle) {
+      this.castle.group.traverse((o) => {
+        const mat = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | THREE.MeshStandardMaterial[] | undefined;
+        const mats = Array.isArray(mat) ? mat : mat ? [mat] : [];
+        for (const m of mats) {
+          if ('aoMapIntensity' in m) m.aoMapIntensity = maxOn ? 1.35 : 1.0;
+          if ('envMapIntensity' in m) m.envMapIntensity = maxOn ? 1.25 : 1.0;
+        }
+      });
+    }
   }
 
   /** 渲染出口：后处理开时场景->RT->全屏 shader；关时直渲 canvas（ACES 内置） */
@@ -801,7 +903,18 @@ export class Game {
     if (this.postEnabled && this.postRT && this.postMat) {
       this.postMat.uniforms.uTime.value = t;
       this.postMat.uniforms.uExposure.value = this.renderer.toneMappingExposure;
-      this.postMat.uniforms.uGrade.value = this.mapId === 'school' ? 1 : this.mapId === 'hospital' ? 0.8 : 0.6;
+      this.postMat.uniforms.uGrade.value = this.mapId === 'house' ? 0.85
+        : this.mapId === 'school' ? 1 : this.mapId === 'hospital' ? 0.8 : 0.6;
+      const maxOn = this.qualityMode === 'max' && this.qualityStage === 0;
+      this.postMat.uniforms.uMax.value = maxOn ? 1 : 0;
+      this.postMat.uniforms.uGrain.value = maxOn ? 0.012 : 0.007;
+      this.postMat.uniforms.uVignette.value = maxOn ? 0.44 : 0.34;
+      const dyaw = this.camera.rotation.y - this.prevCamYaw;
+      const dpitch = this.camera.rotation.x - this.prevCamPitch;
+      this.prevCamYaw = this.camera.rotation.y;
+      this.prevCamPitch = this.camera.rotation.x;
+      (this.postMat.uniforms.uVel.value as THREE.Vector2)
+        .set(maxOn ? -dyaw * 0.35 : 0, maxOn ? dpitch * 0.35 : 0);
       (this.postMat.uniforms.uTexel.value as THREE.Vector2)
         .set(1 / Math.max(2, this.postRT.width), 1 / Math.max(2, this.postRT.height));
       this.renderer.setRenderTarget(this.postRT);
@@ -6120,6 +6233,23 @@ export class Game {
       if (this.candleFlame) {
         this.candleFlame.scale.set(0.75 * flick, 1.9 * (0.9 + flick * 0.18), 0.75 * flick);
         this.candleFlame.rotation.z = Math.sin(t * 13.1) * 0.16;
+      }
+    }
+    // 体积光锥跟随手电/蜡烛（最高档最强，高档弱一档，中低档关）
+    if (this.volCone && this.volMat) {
+      const stage = this.qualityStage;
+      this.volCone.visible = stage <= 1 && this.phase === 'playing' && !this.hiddenIn;
+      if (this.volCone.visible) {
+        const src = useCandle && this.candleLight ? this.candleLight.position : this.flashlight.position;
+        const len = useCandle ? 3.2 : 9;
+        this.volCone.scale.set(useCandle ? 0.32 : 1, len / 9, useCandle ? 0.32 : 1);
+        this.volCone.position.copy(src).addScaledVector(fwd, len / 2);
+        this.volCone.quaternion.setFromUnitVectors(
+          this.tmpUp, this.tmpRight.copy(fwd).negate());
+        (this.volMat.uniforms.uColor.value as THREE.Color)
+          .set(useCandle ? 0xff9a3c : 0xbfd4e8);
+        this.volMat.uniforms.uStrength.value =
+          (this.qualityMode === 'max' && stage === 0 ? 0.22 : 0.11) * (useCandle ? 0.8 : 1);
       }
     }
   }

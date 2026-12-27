@@ -194,7 +194,7 @@ export function buildSchool(b: Builder): CastleData {
   };
   const rustMat = new THREE.MeshStandardMaterial({ color: 0x5e3d2c, roughness: 0.85, metalness: 0.45 });
   const greenGlass = new THREE.MeshStandardMaterial({
-    color: 0x0d2a18, emissive: 0x1fae57, emissiveIntensity: 0.42, roughness: 0.4, side: THREE.DoubleSide,
+    color: 0x0d2016, emissive: 0x14532e, emissiveIntensity: 0.16, roughness: 0.4, side: THREE.DoubleSide,
   });
 
   const slab = (x0: number, x1: number, z0: number, z1: number, topY: number) => {
@@ -267,10 +267,11 @@ export function buildSchool(b: Builder): CastleData {
   slab(-30, 30, -19, 19, 0);
   {
     // 升旗台 + 旗杆（出生点旁）
-    b.box(4.4, 0.35, 3.2, repeatMat(m.stone, 1.4, 0.5), 0, 0.17, 3, { collide: true, shadow: true });
-    b.box(3.4, 0.35, 2.4, repeatMat(m.stone, 1.1, 0.5), 0, 0.5, 3, { collide: true });
+    const flagStone = repeatMat(m.stone, 1.4, 0.5); flagStone.color.setHex(0x5f6663);
+    b.box(4.4, 0.35, 3.2, flagStone, 0, 0.17, 3, { collide: true, shadow: true });
+    b.box(3.4, 0.35, 2.4, flagStone, 0, 0.5, 3, { collide: true });
     b.registerStandable(0, 3, 1.7, 1.2, 0, 0.68);
-    b.box(1.1, 1.15, 1.1, repeatMat(m.stone, 0.5, 0.5), 0, 1.2, 3, { collide: true, shadow: true }); // 石基座
+    b.box(1.1, 1.15, 1.1, flagStone, 0, 1.2, 3, { collide: true, shadow: true }); // 石基座
     b.cyl(0.04, 0.065, 13.5, rustMat, 0, 8.4, 3, { seg: 8 }); // 生锈旗杆（无旗）
     const finial = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 8), rustMat);
     finial.position.set(0, 15.2, 3);
@@ -316,16 +317,39 @@ export function buildSchool(b: Builder): CastleData {
         puddle.scale.y = 0.55;
         b.group.add(puddle);
       }
+      // 杂草:带透明通道的草叶贴图(旧版实心绿面片像一排绿色小方块,Ma真机截图)
+      const weedCv = document.createElement('canvas');
+      weedCv.width = 128; weedCv.height = 128;
+      const wctx = weedCv.getContext('2d')!;
+      wctx.clearRect(0, 0, 128, 128);
+      for (let i = 0; i < 46; i++) {
+        const bx = 8 + ((i * 37) % 112);
+        const lean = ((i * 53) % 41) - 20;
+        const bh = 62 + ((i * 29) % 58);
+        const shade = 22 + ((i * 17) % 18);
+        wctx.strokeStyle = `rgb(${shade},${shade + 10},${shade - 4})`;
+        wctx.lineWidth = 2.4;
+        wctx.beginPath();
+        wctx.moveTo(bx, 128);
+        wctx.quadraticCurveTo(bx + lean * 0.4, 128 - bh * 0.6, bx + lean, 128 - bh);
+        wctx.stroke();
+      }
+      const weedTex = new THREE.CanvasTexture(weedCv);
+      weedTex.colorSpace = THREE.SRGBColorSpace;
       const weedMat = new THREE.MeshStandardMaterial({
-        color: 0x3d4a2c, roughness: 1, side: THREE.DoubleSide,
+        map: weedTex, alphaTest: 0.35, roughness: 1, side: THREE.DoubleSide,
       });
-      for (let i = 0; i < 90; i++) {
-        const wx = -19 + ((i * 47) % 380) / 10;
-        const wz = -7 + ((i * 83) % 210) / 10;
+      for (let i = 0; i < 70; i++) {
+        // 只长在院子边角/墙根/裂缝带,中央空地不散布
+        const edge = i % 3;
+        const wx = edge === 0 ? -19 + ((i * 47) % 380) / 10
+          : (i % 2 ? -1 : 1) * (15.5 + ((i * 31) % 35) / 10);
+        const wz = edge === 0 ? (i % 2 ? -6.6 : 13.8) + ((i * 13) % 10) / 10
+          : -7 + ((i * 83) % 210) / 10;
         if (Math.abs(wx) < 3 && Math.abs(wz - 3) < 2.4) continue;
-        const h = 0.3 + (i % 5) * 0.09;
+        const h = 0.24 + (i % 5) * 0.06;
         for (const ry of [i * 0.7, i * 0.7 + Math.PI / 2]) {
-          const blade = new THREE.Mesh(new THREE.PlaneGeometry(0.42, h), weedMat);
+          const blade = new THREE.Mesh(new THREE.PlaneGeometry(0.55, h), weedMat);
           blade.position.set(wx, h / 2, wz);
           blade.rotation.y = ry;
           b.group.add(blade);

@@ -86,7 +86,10 @@ const DICT: Record<string, string> = {
   '锁着': 'locked', '推不开': 'will not budge',
 };
 const KEYS = Object.keys(DICT).filter((k) => k.length > 1).sort((a, b) => b.length - a.length);
-const originals = new WeakMap<Text, string>();
+// 每节点记 {原文, 我们写入的译文}。React 更新动态文本(FPS/楼层/计时)后
+// t.data 不等于我们写入的值 => 是新原文,更新记录,绝不还原旧值
+// (旧版把首次文本存死并在每次 mutation 还原,FPS--/999ms、楼层2F全冻住,Ma真机截图)
+const originals = new WeakMap<Text, { orig: string; applied: string }>();
 
 function translateText(s: string): string {
   let out = s;
@@ -100,15 +103,22 @@ let observer: MutationObserver | null = null;
 export function applyLang(lang: Lang) {
   document.documentElement.lang = lang === 'en' ? 'en' : 'zh-CN';
   const walk = () => {
+    observer?.disconnect(); // 自己写 DOM 不触发自己,防循环
     const tw = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     let n: Node | null;
     while ((n = tw.nextNode())) {
       const t = n as Text;
-      if (!originals.has(t)) originals.set(t, t.data);
-      const orig = originals.get(t)!;
-      const next = lang === 'en' ? translateText(orig) : orig;
+      const rec = originals.get(t);
+      if (!rec || t.data !== rec.applied) {
+        // 首次见到,或 React 已写入新值:当前文本就是原文
+        originals.set(t, { orig: t.data, applied: t.data });
+      }
+      const cur = originals.get(t)!;
+      const next = lang === 'en' ? translateText(cur.orig) : cur.orig;
       if (t.data !== next) t.data = next;
+      cur.applied = next;
     }
+    observer?.observe(document.body, { childList: true, subtree: true, characterData: true });
     document.querySelectorAll<HTMLInputElement>('input[placeholder]').forEach((el) => {
       const orig = el.dataset.zhPlaceholder ?? el.placeholder;
       el.dataset.zhPlaceholder = orig;

@@ -281,6 +281,8 @@ export class Game {
   /** 真实渲染帧率（短窗口500ms，卡顿立刻掉数；非界面rAF计数） */
   fpsReal = 0;
   frameMsReal = 0;
+  /** 累计真实渲染帧数,App 用差值算 FPS */
+  renderCount = 0;
   private fpsStamps: number[] = [];
   private lastRenderT = 0;
   setQualityMode(mode: 'low' | 'mid' | 'high' | 'max') {
@@ -322,8 +324,8 @@ export class Game {
   // 玩家
   private player = new THREE.Vector3(0, 0, 13.6);
   private yaw = 0; // 朝北（-z）
-  private stableFloor = 1; // 楼层滞后判定，HUD/小地图共用不乱跳
-  currentFloorIdx = 1; // 每帧更新的楼层快照，HUD与小地图同源
+  private stableFloor = 0; // 楼层滞后判定，HUD/小地图共用不乱跳
+  currentFloorIdx = 0; // 每帧更新的楼层快照，HUD与小地图同源
   private pitch = 0;
   private keysDown = new Set<string>(); // 存 e.code（归一后）
   private keybinds: Keybinds = loadKeybinds();
@@ -4110,6 +4112,9 @@ export class Game {
     if (this.mapId === 'house') this.player.set(spawnX * 0.4, 4, -4.35 + spawnDz * 0.4); // 旧宅玄关守夜,面朝屋内(南)
     else this.player.set(spawnX, 0, this.mapId === 'castle' ? CASTLE_NEW.spawn.z + spawnDz
       : this.mapId === 'school' ? 6.5 + spawnDz : 11.5 + spawnDz);
+    // 出生楼层立刻对齐(学校/古堡/医院1F=0,旧宅玄关=1),HUD与小地图同源不先显2F
+    this.stableFloor = clamp(Math.round(this.player.y / this.floorH), 0, this.floorCount - 1);
+    this.currentFloorIdx = this.stableFloor;
     this.yaw = 0; // yaw0面朝南(+z屋内),旧宅玄关出生不对锁死大门
     this.pitch = 0;
     this.keysCollected = 0;
@@ -6351,6 +6356,7 @@ export class Game {
       this.lastFrameT = now;
     }
     { // 真实帧计数：只数真正渲染的帧（节流跳过的帧不算），250ms短窗口
+      this.renderCount++;
       const nowMs = performance.now();
       if (this.lastRenderT) {
         const ms = nowMs - this.lastRenderT;

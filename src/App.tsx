@@ -135,11 +135,21 @@ export default function App() {
     if (!showFps) return;
     // 读引擎真实渲染帧计数（250ms短窗口）：卡顿立刻掉数；
     // 旧版数界面自身rAF，游戏卡死也显示60（Ma真机指出）
+    // 用引擎累计渲染帧数差/时间差算真实 FPS:与引擎内部窗口无关,
+    // 进游戏首个窗口(250ms)就出真实数字,卡顿立刻掉,不会冻在--/999
+    let prevCount = -1; let prevT = 0;
     const id = window.setInterval(() => {
       const g = gameRef.current;
-      setFps(g ? g.fpsReal : 0);
-      setFrameMs(g ? Math.round(g.frameMsReal) : 0);
-    }, 200);
+      if (!g) { prevCount = -1; setFps(0); setFrameMs(0); return; }
+      const now = performance.now();
+      if (prevCount >= 0 && now > prevT) {
+        const dc = g.renderCount - prevCount;
+        const dtMs = now - prevT;
+        setFps(dc > 0 ? Math.max(1, Math.round((dc * 1000) / dtMs)) : 0);
+        setFrameMs(dc > 0 ? Math.min(999, Math.max(1, Math.round(dtMs / dc))) : Math.min(999, Math.round(dtMs)));
+      }
+      prevCount = g.renderCount; prevT = now;
+    }, 250);
     return () => window.clearInterval(id);
   }, [showFps]);
   // 画质档位低/中/高/最高 + 帧率上限30/60/90/120，即时生效保存。

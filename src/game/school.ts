@@ -1065,26 +1065,26 @@ export function buildSchool(b: Builder): CastleData {
   const roomDoors: RoomDoor[] = [];
   {
     let did = 0;
-    const addDoor = (f: number, x: number, z: number, nx: number, nz: number, width = 1.5) => {
+    const addDoor = (f: number, x: number, z: number, nx: number, nz: number, width = 1.5, label?: string) => {
       const seedv = Math.abs(Math.sin(did * 12.9898) * 43758.5453) % 1;
       const door = b.roomDoor(did++, f, x, f * F, z, nx, nz, width,
-        did % 2 ? 1 : -1, seedv < 0.55 ? 0 : 0.45);
+        did % 2 ? 1 : -1, seedv < 0.55 ? 0 : 0.45, label);
       roomDoors.push(door);
     };
-    for (const r of ROOMS) addDoor(r.floor, r.door.x, r.door.z, r.door.nx, r.door.nz);
+    for (const r of ROOMS) addDoor(r.floor, r.door.x, r.door.z, r.door.nx, r.door.nz, 1.5, `${r.code} ${r.name}`);
     for (let f = 0; f < FLOORS; f++) {
-      addDoor(f, 0, -11.5, 0, 1, 1.8); // 中央楼梯
-      addDoor(f, -23, 14.3, 1, 0, 1.4);
-      addDoor(f, 23, 14.3, -1, 0, 1.4);
-      addDoor(f, -26, -9.75, 1, 0, 1.5); // 厕所
-      addDoor(f, 26, -9.75, -1, 0, 1.5);
+      addDoor(f, 0, -11.5, 0, 1, 1.8, '楼梯间'); // 中央楼梯
+      addDoor(f, -23, 14.3, 1, 0, 1.4, '楼梯间');
+      addDoor(f, 23, 14.3, -1, 0, 1.4, '楼梯间');
+      addDoor(f, -26, -9.75, 1, 0, 1.5, '厕所'); // 厕所
+      addDoor(f, 26, -9.75, -1, 0, 1.5, '厕所');
     }
     for (const d of roomDoors) d.pivot.userData.noMerge = true;
   }
 
   // ---------- 灰尘 ----------
   const dust = (() => {
-    const N = 1100;
+    const N = 180; // Ma 12-27:浮尘太密太亮像雪,大幅减量
     const pos = new Float32Array(N * 3);
     for (let i = 0; i < N; i++) {
       pos[i * 3] = -29 + Math.random() * 58;
@@ -1093,8 +1093,16 @@ export function buildSchool(b: Builder): CastleData {
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    const dc = document.createElement('canvas'); dc.width = dc.height = 64;
+    const dctx = dc.getContext('2d')!;
+    const dg = dctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+    dg.addColorStop(0, 'rgba(255,255,255,0.9)');
+    dg.addColorStop(0.4, 'rgba(255,255,255,0.35)');
+    dg.addColorStop(1, 'rgba(255,255,255,0)');
+    dctx.fillStyle = dg; dctx.fillRect(0, 0, 64, 64);
     const pts = new THREE.Points(geo, new THREE.PointsMaterial({
-      color: 0xaab4c8, size: 0.035, transparent: true, opacity: 0.4, depthWrite: false,
+      color: 0x8a97a8, size: 0.012, map: new THREE.CanvasTexture(dc),
+      transparent: true, opacity: 0.09, depthWrite: false,
     }));
     b.group.add(pts);
     return pts;
@@ -1435,7 +1443,7 @@ export function buildSchool(b: Builder): CastleData {
       new THREE.MeshBasicMaterial({ color: 0xb98aff }));
     lens.position.set(0.16, 0.08, 0); lens.rotation.y = Math.PI / 2.6; g.add(lens);
     const halo = new THREE.Mesh(new THREE.SphereGeometry(0.17, 12, 10),
-      new THREE.MeshBasicMaterial({ color: 0x8a5aff, transparent: true, opacity: 0.16, depthWrite: false }));
+      new THREE.MeshBasicMaterial({ color: 0x8a5aff, transparent: true, opacity: 0.1, depthWrite: false }));
     g.add(halo);
   });
   desk(-23, 0, -14.5, 0.2);
@@ -1597,21 +1605,30 @@ export function buildSchool(b: Builder): CastleData {
   }
 
   for (const d of roomDoors) {
+    // 挂锁绑门扇枢轴、贴把手下方随门转动（旧版静态挂门洞中心+被距离剔除强制显示
+    // =开门后锁悬在门洞中间，Ma 12-27 截图）。正反两面各一把，哪侧来都看得见。
     const lock = new THREE.Group();
-    lock.position.set(d.x + d.nx * 0.1, d.floor * F + 1.02, d.z + d.nz * 0.1);
-    lock.rotation.y = Math.atan2(d.nx, d.nz);
-    // 小挂锁（正常比例，贴门把手高度；旧版大黄块+斜链像穿模已去掉）
+    lock.name = 'doorLock';
+    lock.userData.noCull = true; // visible 由锁状态驱动，剔除系统不许碰
+    const w = d.width - 0.06;
+    lock.position.set(w - 0.14, 0.9, 0); // 把手正下方（把手 local x=w-0.14,y=1.05）
     const haspMat = new THREE.MeshStandardMaterial({ color: 0x3c4145, metalness: 0.7, roughness: 0.55 });
-    const hasp = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.05, 0.02), haspMat);
-    hasp.position.set(0, 0.1, -0.03); lock.add(hasp); // 横门闩扣板
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.1, 0.04),
-      new THREE.MeshStandardMaterial({ color: 0x6e5c34, metalness: 0.75, roughness: 0.5 }));
-    body.position.y = -0.02; lock.add(body);
-    const shackle = new THREE.Mesh(new THREE.TorusGeometry(0.032, 0.009, 6, 12, Math.PI),
-      new THREE.MeshStandardMaterial({ color: 0x8b9094, metalness: 0.85, roughness: 0.4 }));
-    shackle.position.y = 0.03; lock.add(shackle);
+    const bodyMat = new THREE.MeshStandardMaterial({ color: 0x6e5c34, metalness: 0.75, roughness: 0.5 });
+    const shackleMat = new THREE.MeshStandardMaterial({ color: 0x8b9094, metalness: 0.85, roughness: 0.4 });
+    for (const side of [1, -1]) {
+      const asm = new THREE.Group();
+      asm.position.z = side * 0.08;
+      if (side < 0) asm.rotation.y = Math.PI;
+      const hasp = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.05, 0.02), haspMat);
+      hasp.position.set(0, 0.12, -0.03); asm.add(hasp); // 横门闩扣板贴门扇面
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.1, 0.04), bodyMat);
+      body.position.y = -0.02; asm.add(body);
+      const shackle = new THREE.Mesh(new THREE.TorusGeometry(0.032, 0.009, 6, 12, Math.PI), shackleMat);
+      shackle.position.y = 0.03; asm.add(shackle);
+      lock.add(asm);
+    }
     lock.visible = false;
-    b.group.add(lock);
+    d.pivot.add(lock);
     d.lockMesh = lock;
   }
 
@@ -1877,7 +1894,7 @@ export function buildSchool(b: Builder): CastleData {
     }), fxGroup);
     // 光束浮尘：只撒走廊体积内（手电/灯下可见）
     {
-      const N = 1600;
+      const N = 320; // Ma 12-27:光束浮尘减量,只微弱可见
       const pos = new Float32Array(N * 3);
       for (let i = 0; i < N; i++) {
         const f = Math.floor(rnd() * FLOORS);
@@ -1889,8 +1906,16 @@ export function buildSchool(b: Builder): CastleData {
       }
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      const dc2 = document.createElement('canvas'); dc2.width = dc2.height = 64;
+      const dctx2 = dc2.getContext('2d')!;
+      const dg2 = dctx2.createRadialGradient(32, 32, 0, 32, 32, 32);
+      dg2.addColorStop(0, 'rgba(255,255,255,0.9)');
+      dg2.addColorStop(0.4, 'rgba(255,255,255,0.35)');
+      dg2.addColorStop(1, 'rgba(255,255,255,0)');
+      dctx2.fillStyle = dg2; dctx2.fillRect(0, 0, 64, 64);
       fxGroup.add(new THREE.Points(geo, new THREE.PointsMaterial({
-        color: 0xcfe2f2, size: 0.018, transparent: true, opacity: 0.35,
+        color: 0xafc4d8, size: 0.01, map: new THREE.CanvasTexture(dc2),
+        transparent: true, opacity: 0.1,
         blending: THREE.AdditiveBlending, depthWrite: false,
       })));
     }

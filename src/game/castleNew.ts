@@ -1789,7 +1789,7 @@ export function buildCastleNew(b: Builder): CastleData {
   }
 
   // ---------- 灰尘粒子 ----------
-  const dustCount = 1300; // 灰尘微粒加密
+  const dustCount = 350; // Ma 12-27:浮尘太密像雪,大幅减量
   const dustPos = new Float32Array(dustCount * 3);
   for (let i = 0; i < dustCount; i++) {
     dustPos[i * 3] = (Math.random() - 0.5) * 18;
@@ -1808,8 +1808,8 @@ export function buildCastleNew(b: Builder): CastleData {
   dctx.fillStyle = dg;
   dctx.fillRect(0, 0, 64, 64);
   const dust = new THREE.Points(dustGeo, new THREE.PointsMaterial({
-    color: 0xcbbfa4, size: 0.04, map: new THREE.CanvasTexture(dc),
-    transparent: true, opacity: 0.44,
+    color: 0xcbbfa4, size: 0.02, map: new THREE.CanvasTexture(dc),
+    transparent: true, opacity: 0.16,
     depthWrite: false, blending: THREE.AdditiveBlending,
   }));
   b.group.add(dust);

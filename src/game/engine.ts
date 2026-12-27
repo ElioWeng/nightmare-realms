@@ -191,6 +191,9 @@ interface Ghost {
   recoveries: number; // 脱困次数（测试/调试）
   directBlockedT: number; // 直扑受阻累计（转绕行/航点）
   floatT: number; // 卡住浮升脱困计时
+  patrolRetargetT: number; // 巡逻定期重选计时（玩家换层后她要跟上楼，Ma 12-27）
+  lastPlayerFloorY: number; // 上次感知到的玩家楼层（换层=楼梯间动静，触发巡逻重选）
+  stuckEscapeT: number; // 连续卡死累计（脱困到最近航点判定）
   scratchT: number; // 锁定柜子后柜前挠门警告剩余秒（>0 时站定挠门）
   scratchTargetId: string; // 正在挠的目标玩家 id
   stunT: number; // 冲出柜子扑空硬直剩余秒
@@ -479,7 +482,7 @@ export class Game {
         rig, pos: new THREE.Vector3(0, 0, -4), yaw: Math.PI, state: 'patrol',
         path: [], pathIdx: 0, alert: 0, lastKnown: new THREE.Vector3(),
         loseTimer: 0, repathTimer: 0, waitTimer: 0, speedNow: 0,
-        animPhase: i * 2.1, searchLeft: 0, searching: false, anchorPos: new THREE.Vector3(), anchorT: 0, recoveries: 0, directBlockedT: 0, floatT: 0, scratchT: 0, scratchTargetId: '', stunT: 0,
+        animPhase: i * 2.1, searchLeft: 0, searching: false, anchorPos: new THREE.Vector3(), anchorT: 0, recoveries: 0, directBlockedT: 0, floatT: 0, scratchT: 0, scratchTargetId: '', stunT: 0, patrolRetargetT: 0, lastPlayerFloorY: 0, stuckEscapeT: 0,
         headTilt: 0.3, headTiltTarget: 0.3, tiltTimer: 2 + i * 1.7,
         homeFloor: 2 - i * 2, spawnRoom: '', netTarget: null,
         stareT: 9 + i * 6, staring: false, crawlBlend: 0, twitchT: 1 + i, stuckT: 0,
@@ -549,10 +552,15 @@ export class Game {
     const excluded = new Set<THREE.Object3D>([this.castle.dust, this.castle.doorChains]);
     for (const k of this.castle.keys) excluded.add(k.group);
     for (const n of this.castle.notes) excluded.add(n.group);
+    // visible 由玩法状态驱动的物件绝不进剔除表:剔除每帧按距离写 visible,
+    // 会盖掉锁/道具状态(挂锁全门常显悬门洞、UV灯拾取后重现,Ma 12-27)
+    for (const d of this.castle.roomDoors) if (d.lockMesh) excluded.add(d.lockMesh);
+    if (this.castle.puzzle) for (const g of Object.values(this.castle.puzzle.propGroups)) excluded.add(g);
+    for (const g of this.questPropGroups.values()) excluded.add(g);
     this.castle.group.updateMatrixWorld(true);
     const box = new THREE.Box3();
     for (const child of this.castle.group.children) {
-      if (excluded.has(child)) continue;
+      if (excluded.has(child) || child.userData.noCull) continue;
       if ((child as THREE.Points).isPoints || (child as THREE.Sprite).isSprite) continue;
       box.setFromObject(child);
       if (box.isEmpty() || !Number.isFinite(box.min.y) || !Number.isFinite(box.max.y)) continue;
@@ -4786,11 +4794,16 @@ export class Game {
     const playerFloorY = Math.round(this.player.y / this.floorH) * this.floorH;
     let fallback: number[] = [];
     let anyFloor: number[] = [];
-    // 玩家楼层节点池：65% 直接从池里抽（随机全图抽命中玩家层概率太低，巡不到上层）
+    // 玩家楼层节点池（精确本层，不含楼梯半层节点）：Ma 12-27 真机「楼上她不来」——
+    // 旧版 65% 偏向+抽中远端/半层节点+巡逻只在到达才重选，玩家上楼后她还在楼下
+    // 走旧目标几分钟。现在 85% 抽玩家层，且在候选里挑路径最短的（就近楼梯上楼）。
     const playerFloorNodes: number[] = [];
-    nodes.forEach((w, i) => { if (Math.abs(w.y - playerFloorY) < 2.5) playerFloorNodes.push(i); });
+    nodes.forEach((w, i) => { if (Math.abs(w.y - playerFloorY) < 0.6) playerFloorNodes.push(i); });
+    let bestPlayerFloor: number[] = [];
+    let bestScore = Infinity;
     for (let tries = 0; tries < 48; tries++) {
-      const cand = playerFloorNodes.length > 0 && Math.random() < 0.65
+      const fromPlayerFloor = playerFloorNodes.length > 0 && Math.random() < 0.85;
+      const cand = fromPlayerFloor
         ? playerFloorNodes[(Math.random() * playerFloorNodes.length) | 0]
         : (Math.random() * nodes.length) | 0;
       const w = nodes[cand];
@@ -4801,11 +4814,18 @@ export class Game {
       const dFromPlayer = Math.hypot(w.x - this.player.x, w.z - this.player.z) + Math.abs(w.y - this.player.y);
       if (dFromMonster <= 9 || dFromPlayer <= 6) continue;
       if (anyFloor.length === 0) anyFloor = path;
-      g.path = path; g.pathIdx = 0; g.detour = []; return;
+      if (fromPlayerFloor) {
+        // 路径节点数近似路程；离玩家太远的目标也罚（巡到玩家活动区，不是同层另一头）
+        const score = path.length * 2.2 + Math.max(0, dFromPlayer - 18) * 0.5 + Math.random() * 6;
+        if (score < bestScore) { bestScore = score; bestPlayerFloor = path; }
+        if (bestPlayerFloor.length > 0 && tries >= 20) break; // 抽够候选就走，别把时间花在选点
+      }
     }
-    g.path = anyFloor.length > 0 ? anyFloor : fallback;
+    g.path = bestPlayerFloor.length > 0 ? bestPlayerFloor
+      : anyFloor.length > 0 ? anyFloor : fallback;
     g.pathIdx = 0;
     g.detour = [];
+    g.patrolRetargetT = 10 + Math.random() * 5;
   }
 
   private pathTo(g: Ghost, pos: THREE.Vector3) {
@@ -5050,10 +5070,33 @@ export class Game {
       if (g.state === 'alert') g.repathTimer = Math.min(g.repathTimer, 0.35);
     } else {
       if (g.state !== 'chase') {
-        const decay = g.state === 'alert' ? 0.03 : 0.16;
-        g.alert = clamp(g.alert - decay * dt, 0, 1);
+        // 警觉赶路中不衰减（Ma 12-27：听见楼上动静上楼半路放弃回楼下）：
+        // 路径没走完就保持警觉，到了搜寻区找不到人才衰减
+        const enRoute = g.state === 'alert' && g.pathIdx < g.path.length;
+        if (enRoute) g.alert = Math.max(g.alert, 0.42);
+        else {
+          const decay = g.state === 'alert' ? 0.03 : 0.16;
+          g.alert = clamp(g.alert - decay * dt, 0, 1);
+        }
       }
       g.loseTimer += dt;
+    }
+    // 巡逻跟层：玩家换楼层（楼梯间动静）或定期检查时，若巡逻目标不在玩家层就重选，
+    // 不再等走完楼下旧目标才想起上楼（Ma 12-27 真机根因之一）
+    {
+      const playerFloorY = Math.round(this.player.y / this.floorH) * this.floorH;
+      const floorChanged = Math.abs(playerFloorY - g.lastPlayerFloorY) > 0.6;
+      g.lastPlayerFloorY = playerFloorY;
+      if (g.state === 'patrol' && this.netRole !== 'guest') {
+        g.patrolRetargetT -= dt;
+        const endNode = g.path.length > 0 ? this.castle.waypoints[g.path[g.path.length - 1]] : null;
+        const targetOffFloor = !endNode || Math.abs(endNode.y - playerFloorY) > 0.6;
+        if ((floorChanged && targetOffFloor) || (g.patrolRetargetT <= 0 && targetOffFloor)) {
+          this.pickPatrolTarget(g);
+        } else if (g.patrolRetargetT <= 0) {
+          g.patrolRetargetT = 10 + Math.random() * 5;
+        }
+      }
     }
     const allHidden = targets.every((tg) => tg.hidden && !tg.saw);
 
@@ -5093,11 +5136,15 @@ export class Game {
         ? 1.0 + this.castleQ.purified.length * 0.05 + (this.castleQ.purified.length >= 4 ? 0.15 : 0)
         : this.mapId === 'hospital' && this.hospQ.console_ ? 1.22 : 1)
       * (this.mapId === 'school' && this.puzzle.sideOpen && !this.puzzle.gateOpen ? 1.22 : 1);
+    // 巡逻远距离/异层加速赶路（同层近玩家保持慢速公平）：60m 长楼 1.6m/s
+    // 跨层巡到玩家层要几分钟，真机感觉就是「她不来」（Ma 12-27）
+    const patrolCatchUp = Math.abs(g.pos.y - this.player.y) >= this.floorH * 0.75
+      || g.pos.distanceTo(this.player) > 28;
     const speed = (g.state === 'chase'
       ? 3.5 * (1 + Math.min(0.1, 0.01 * k)) * (pouncing ? 1.38 : 1)
       : g.state === 'alert'
         ? 2.3 * (1 + Math.min(0.12, 0.015 * k))
-        : 1.6 * (1 + Math.min(0.15, 0.02 * k))) * scaleMul;
+        : (patrolCatchUp ? 2.2 : 1.6) * (1 + Math.min(0.15, 0.02 * k))) * scaleMul;
     const effSpeed = g.floatT > 0 ? speed * 1.5 : speed;
     let moveTarget: THREE.Vector3 | null = null;
     let directChase = false;
@@ -5323,10 +5370,30 @@ export class Game {
         if (g.pos.distanceTo(g.anchorPos) > 0.6) {
           g.anchorPos.copy(g.pos);
           g.anchorT = 0;
+          g.stuckEscapeT = 0;
         } else if (g.anchorT > 1.2 && d > 0.9) {
           g.anchorT = 0;
           g.anchorPos.copy(g.pos);
           g.recoveries++;
+          // 连续卡死脱困（Ma 12-27 模拟实证：西楼梯口门槛口袋里脱困循环 240 秒
+          // 原地不动）：累计卡死 >6 秒且玩家看不见/离得远时，飘移到最近航点重新规划；
+          // 玩家正看着时不瞬移，继续绕行脱困保公平
+          g.stuckEscapeT += 1.2;
+          if (g.stuckEscapeT > 6) {
+            const dPlayer = g.pos.distanceTo(this.player);
+            const seen = dPlayer < 14 && hasLineOfSight(this.castle.colliders,
+              this.player.x, this.player.y, this.player.z, g.pos.x, g.pos.y, g.pos.z);
+            if (!seen) {
+              const home = this.castle.waypoints[this.nearestNode(g.pos, g.pos)];
+              g.pos.set(home.x, home.y, home.z);
+              g.detour = []; g.path = []; g.pathIdx = 0;
+              g.stuckEscapeT = 0; g.stallT = 0; g.progressBest = Infinity;
+              if (g.state === 'patrol') this.pickPatrolTarget(g);
+              else this.pathTo(g, g.lastKnown);
+            } else {
+              g.stuckEscapeT = 3; // 被看着：等玩家移开视线再脱困
+            }
+          }
           g.floatT = Math.max(g.floatT, 2.5);
           if (directChase) {
             g.directBlockedT = 2.5;

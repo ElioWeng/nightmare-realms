@@ -1063,12 +1063,138 @@ export class Builder {
     this.group.add(hoops);
   }
 
+  private _schoolDoorMat: THREE.MeshStandardMaterial | null = null;
+  private _schoolDoorTrim: THREE.MeshStandardMaterial | null = null;
+  private _schoolDoorGlass: THREE.MeshStandardMaterial | null = null;
+  private _doorPlateCache = new Map<string, THREE.MeshStandardMaterial>();
+  /** 传统教学楼旧漆木门面：青灰绿油漆剥落露木、竖木纹、底部踢痕污渍（Ma 12-27 换门） */
+  private schoolDoorMat(): THREE.MeshStandardMaterial {
+    if (this._schoolDoorMat) return this._schoolDoorMat;
+    const cv = document.createElement('canvas'); cv.width = 256; cv.height = 512;
+    const cx = cv.getContext('2d')!;
+    cx.fillStyle = '#41534d'; cx.fillRect(0, 0, 256, 512); // 褪色青灰绿漆
+    let seed = 7; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    for (let i = 0; i < 90; i++) { // 竖木纹/漆面色差
+      cx.fillStyle = `rgba(${30 + rnd() * 40},${45 + rnd() * 40},${42 + rnd() * 35},${0.12 + rnd() * 0.2})`;
+      cx.fillRect(rnd() * 256, 0, 1 + rnd() * 3, 512);
+    }
+    for (let i = 0; i < 46; i++) { // 剥落露木
+      cx.fillStyle = `rgba(${105 + rnd() * 45},${78 + rnd() * 30},${48 + rnd() * 22},${0.5 + rnd() * 0.45})`;
+      const px = rnd() * 256, py = rnd() * 512;
+      cx.beginPath(); cx.ellipse(px, py, 3 + rnd() * 14, 2 + rnd() * 7, rnd() * 3, 0, 7); cx.fill();
+    }
+    for (let i = 0; i < 60; i++) { // 划痕
+      cx.strokeStyle = `rgba(20,26,24,${0.15 + rnd() * 0.3})`; cx.lineWidth = 1;
+      const px = rnd() * 256, py = rnd() * 512;
+      cx.beginPath(); cx.moveTo(px, py); cx.lineTo(px + (rnd() - 0.5) * 30, py + rnd() * 60); cx.stroke();
+    }
+    const grad = cx.createLinearGradient(0, 380, 0, 512); // 底部踢痕污黑
+    grad.addColorStop(0, 'rgba(12,14,13,0)'); grad.addColorStop(1, 'rgba(12,14,13,0.72)');
+    cx.fillStyle = grad; cx.fillRect(0, 380, 256, 132);
+    for (let i = 0; i < 26; i++) {
+      cx.fillStyle = `rgba(10,12,11,${0.2 + rnd() * 0.4})`;
+      cx.beginPath(); cx.ellipse(rnd() * 256, 450 + rnd() * 62, 6 + rnd() * 22, 2 + rnd() * 5, 0, 0, 7); cx.fill();
+    }
+    const tex = new THREE.CanvasTexture(cv);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this._schoolDoorMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.82, metalness: 0.05 });
+    this._schoolDoorTrim = new THREE.MeshStandardMaterial({ color: 0x42534e, roughness: 0.85, metalness: 0.05 });
+    this._schoolDoorGlass = new THREE.MeshStandardMaterial({
+      color: 0x7e948c, roughness: 0.92, metalness: 0, transparent: true, opacity: 0.9,
+      emissive: 0x1e2a26, emissiveIntensity: 0.35, // 毛玻璃透微光
+    });
+    return this._schoolDoorMat;
+  }
+  /** 传统教学楼门细节：上半毛玻璃窗格(2x3)+下半双镶板+中横档+球形锁+踢脚铁皮+合页+门牌 */
+  private schoolDoorDetail(pivot: THREE.Group, w: number, h: number, label?: string) {
+    this.schoolDoorMat();
+    const trim = this._schoolDoorTrim!;
+    const glass = this._schoolDoorGlass!;
+    const cx0 = w / 2 + 0.03; // 门扇中心 local x
+    const parts: THREE.BufferGeometry[] = [];
+    const box = (bw: number, bh: number, bd: number, x: number, y: number, z: number) => {
+      const g = new THREE.BoxGeometry(bw, bh, bd); g.translate(x, y, z); parts.push(g);
+    };
+    for (const side of [1, -1]) {
+      const zf = side * 0.045; // 门扇面外凸框线
+      // 上半玻璃窗格外框 + 中竖档 + 两道横档 = 2列x3行毛玻璃
+      const gw = w - 0.34, gy0 = 1.38, gy1 = h - 0.18;
+      box(gw + 0.08, 0.07, 0.03, cx0, gy1, zf);
+      box(gw + 0.08, 0.07, 0.03, cx0, gy0, zf);
+      box(0.07, gy1 - gy0, 0.03, cx0 - gw / 2, (gy0 + gy1) / 2, zf);
+      box(0.07, gy1 - gy0, 0.03, cx0 + gw / 2, (gy0 + gy1) / 2, zf);
+      box(0.045, gy1 - gy0, 0.028, cx0, (gy0 + gy1) / 2, zf);
+      for (const fy of [1 / 3, 2 / 3]) box(gw, 0.045, 0.028, cx0, gy0 + (gy1 - gy0) * fy, zf);
+      // 中横档（玻璃与镶板分界，球锁同高带）
+      box(w - 0.08, 0.1, 0.032, cx0, 1.28, zf);
+      // 下半双镶板框线
+      for (const py of [0.92, 0.48]) {
+        const pw = w - 0.36, ph = 0.34;
+        box(pw, 0.05, 0.026, cx0, py + ph / 2, zf);
+        box(pw, 0.05, 0.026, cx0, py - ph / 2, zf);
+        box(0.05, ph, 0.026, cx0 - pw / 2, py, zf);
+        box(0.05, ph, 0.026, cx0 + pw / 2, py, zf);
+      }
+    }
+    const trimMesh = new THREE.Mesh(mergeGeometries(parts)!, trim);
+    trimMesh.castShadow = true; pivot.add(trimMesh);
+    // 毛玻璃整片（窗格框后）
+    const gw = w - 0.34, gy0 = 1.38, gy1 = h - 0.18;
+    const pane = new THREE.Mesh(new THREE.BoxGeometry(gw, gy1 - gy0, 0.02), glass);
+    pane.position.set(cx0, (gy0 + gy1) / 2, 0); pivot.add(pane);
+    // 踢脚铁皮（磨损锈边）正反面
+    for (const side of [1, -1]) {
+      const kick = new THREE.Mesh(new THREE.BoxGeometry(w - 0.14, 0.24, 0.015),
+        new THREE.MeshStandardMaterial({ color: 0x555c58, roughness: 0.6, metalness: 0.55 }));
+      kick.position.set(cx0, 0.14, side * 0.052); pivot.add(kick);
+      // 球形锁：锁座圆盘 + 球把手 + 钥匙孔
+      const plate = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.02, 14), this.mats.brass);
+      plate.rotation.x = Math.PI / 2;
+      plate.position.set(w - 0.14, 1.05, side * 0.055); pivot.add(plate);
+      const knob = new THREE.Mesh(new THREE.SphereGeometry(0.042, 14, 10), this.mats.brass);
+      knob.position.set(w - 0.14, 1.05, side * 0.105); knob.castShadow = true; pivot.add(knob);
+      const keyhole = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.012, 8),
+        new THREE.MeshStandardMaterial({ color: 0x14161a, roughness: 0.7 }));
+      keyhole.rotation.x = Math.PI / 2;
+      keyhole.position.set(w - 0.14, 0.965, side * 0.052); pivot.add(keyhole);
+    }
+    // 合页三只（铰链侧）
+    for (const hy of [0.35, 1.25, 2.1]) {
+      const hinge = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.14, 0.03), this.mats.iron);
+      hinge.position.set(0.05, hy, 0.05); pivot.add(hinge);
+    }
+    // 门牌（搪瓷小牌，门扇上横档中央正面）
+    if (label) {
+      let mat = this._doorPlateCache.get(label);
+      if (!mat) {
+        const cv = document.createElement('canvas'); cv.width = 256; cv.height = 96;
+        const c2 = cv.getContext('2d')!;
+        c2.fillStyle = '#d8d4c4'; c2.fillRect(0, 0, 256, 96);
+        c2.strokeStyle = '#5a6058'; c2.lineWidth = 6; c2.strokeRect(4, 4, 248, 88);
+        c2.fillStyle = '#23282a'; c2.textAlign = 'center';
+        c2.font = 'bold 44px sans-serif';
+        c2.fillText(label, 128, 62);
+        for (let i = 0; i < 14; i++) { // 锈渍
+          c2.fillStyle = `rgba(110,74,44,${0.15 + Math.random() * 0.3})`;
+          c2.beginPath(); c2.arc(Math.random() * 256, Math.random() * 96, 2 + Math.random() * 7, 0, 7); c2.fill();
+        }
+        const tex = new THREE.CanvasTexture(cv);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55, metalness: 0.15 });
+        this._doorPlateCache.set(label, mat);
+      }
+      const plateMesh = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.13, 0.015), mat);
+      plateMesh.position.set(cx0, h - 0.09, 0.055); pivot.add(plateMesh);
+    }
+  }
+
   /**
    * 房间门扇：铰链枢轴在门洞一侧，默认半开或关着（initialAnim 0=关/0.45=半开）。
    * 古堡木门+铁带+铁环；医院现代门+小窗+把手+踢脚板。碰撞体动态由 engine 改写。
    */
   roomDoor(id: number, floor: number, x: number, y: number, z: number,
-    nx: number, nz: number, width: number, swing: 1 | -1, initialAnim: number): RoomDoor {
+    nx: number, nz: number, width: number, swing: 1 | -1, initialAnim: number,
+    label?: string): RoomDoor {
     const tx = -nz, tz = nx; // 门洞切线（门扇展开方向）
     const hingeX = x - tx * (width / 2), hingeZ = z - tz * (width / 2);
     // 开门方向避让：门扇打开后贴的那侧若有家具/墙，翻到另一侧（不穿模不堵门）
@@ -1103,12 +1229,14 @@ export class Builder {
       }
     }
     const leaf = new THREE.Mesh(mergeGeometries(geos)!,
-      this.hosp || this.school ? this.mats.wallLower : this.mats.darkWood); // 学校门扇冷灰水泥漆面金属，无竖木板缝
+      this.school ? this.schoolDoorMat() : this.hosp ? this.mats.wallLower : this.mats.darkWood);
     leaf.castShadow = true; leaf.receiveShadow = true;
     pivot.add(leaf);
-    if (this.hosp || this.school) { // 小窗（积灰玻璃）+ 把手
+    if (this.school) {
+      this.schoolDoorDetail(pivot, w, h, label);
+    } else if (this.hosp) { // 小窗（积灰玻璃）+ 把手
       const win = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.62, 0.09),
-        new THREE.MeshStandardMaterial({ color: this.school ? 0x2c3844 : 0x2c3a36, roughness: 0.35, metalness: 0.2 }));
+        new THREE.MeshStandardMaterial({ color: 0x2c3a36, roughness: 0.35, metalness: 0.2 }));
       win.position.set(w - 0.32, 1.62, 0); pivot.add(win);
       const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.3, 6), this.mats.brass);
       handle.rotation.z = Math.PI / 2; handle.position.set(w - 0.14, 1.05, 0.09); pivot.add(handle);
@@ -4111,7 +4239,7 @@ export function buildMap(mapId: MapId): CastleData {
   }
 
   // ---------- 灰尘粒子（只在玩家附近 18m 内漂浮，engine 跟随玩家定位） ----------
-  const dustCount = 750;
+  const dustCount = 280; // Ma 12-27:浮尘减量(旧builder同步)
   const dustPos = new Float32Array(dustCount * 3);
   for (let i = 0; i < dustCount; i++) {
     dustPos[i * 3] = (Math.random() - 0.5) * 18;
@@ -4131,8 +4259,8 @@ export function buildMap(mapId: MapId): CastleData {
   dctx.fillStyle = dg;
   dctx.fillRect(0, 0, 64, 64);
   const dust = new THREE.Points(dustGeo, new THREE.PointsMaterial({
-    color: hosp ? 0xcfe0d2 : 0xd8d2c0, size: 0.035, map: new THREE.CanvasTexture(dc),
-    transparent: true, opacity: 0.34,
+    color: hosp ? 0xcfe0d2 : 0xd8d2c0, size: 0.018, map: new THREE.CanvasTexture(dc),
+    transparent: true, opacity: 0.14,
     depthWrite: false, blending: THREE.AdditiveBlending,
   }));
   b.group.add(dust);

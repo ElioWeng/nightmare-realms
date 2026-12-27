@@ -1686,7 +1686,7 @@ export function buildHospital(b: Builder): CastleData {
   sign('急诊大门', 'EMERGENCY EXIT', 0, 3.05, 13.5, Math.PI, 1.9, 'red');
 
   // ---------- 灰尘粒子 ----------
-  const dustCount = 750;
+  const dustCount = 280; // Ma 12-27:浮尘减量
   const dustPos = new Float32Array(dustCount * 3);
   for (let i = 0; i < dustCount; i++) {
     dustPos[i * 3] = (Math.random() - 0.5) * 18;
@@ -1705,8 +1705,8 @@ export function buildHospital(b: Builder): CastleData {
   dctx.fillStyle = dg;
   dctx.fillRect(0, 0, 64, 64);
   const dust = new THREE.Points(dustGeo, new THREE.PointsMaterial({
-    color: 0xcfe0d2, size: 0.035, map: new THREE.CanvasTexture(dc),
-    transparent: true, opacity: 0.34,
+    color: 0xcfe0d2, size: 0.018, map: new THREE.CanvasTexture(dc),
+    transparent: true, opacity: 0.14,
     depthWrite: false, blending: THREE.AdditiveBlending,
   }));
   b.group.add(dust);

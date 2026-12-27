@@ -169,6 +169,56 @@ export interface PbrSet {
   map: THREE.Texture;
   normalMap: THREE.Texture;
   roughnessMap: THREE.Texture;
+  aoMap?: THREE.Texture;
+  metalnessMap?: THREE.Texture;
+}
+
+/**
+ * CC0 高清 PBR 贴图（ambientCG，CC0 1.0 公共领域，见 public/textures/LICENSES.md）。
+ * 写实化第二轮（Ma 2026-12-27「还是不够真实」，三图全做）：真实照片扫描贴图
+ * 替换程序化 Canvas 贴图做主表面（墙/地/天花/铁/木/石/瓷砖），带
+ * color+normalGL+roughness+AO(+metalness)。WebP 压缩 1024，低画质档/file://
+ * lite 壳自动降 512。加载失败回退中性灰，不黑屏不报错。
+ */
+const texLoader = new THREE.TextureLoader();
+const pbrCache = new Map<string, PbrSet>();
+function lowTexMode(): boolean {
+  try {
+    if (window.location.protocol === 'file:') return true;
+    const v = localStorage.getItem('nightmare-quality3')
+      || localStorage.getItem('nightmare-quality4-android');
+    return v === 'low';
+  } catch { return false; }
+}
+function loadTex(url: string, srgb = false): THREE.Texture {
+  const t = texLoader.load(url, undefined, undefined, () => {
+    const c = document.createElement('canvas'); c.width = c.height = 4;
+    const g = c.getContext('2d')!; g.fillStyle = '#8a8a8a'; g.fillRect(0, 0, 4, 4);
+    t.image = c; t.needsUpdate = true;
+  });
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = 8;
+  if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+const AO_SETS = new Set(['plaster', 'tiles', 'ceiling', 'wood', 'bricks', 'carpet', 'paintedmetal', 'hospfloor']);
+const METAL_SETS = new Set(['rust', 'paintedmetal', 'wood']);
+export function pbrSet(slug: string): PbrSet {
+  const cached = pbrCache.get(slug);
+  if (cached) return cached;
+  const low = lowTexMode();
+  const set: PbrSet = {
+    map: loadTex(`textures/${slug}_color${low ? '512' : ''}.webp`, true),
+    normalMap: loadTex(`textures/${slug}_normal${low ? '512' : ''}.webp`),
+    roughnessMap: loadTex(`textures/${slug}_rough.webp`),
+  };
+  if (AO_SETS.has(slug)) {
+    set.aoMap = loadTex(`textures/${slug}_ao.webp`);
+    set.aoMap.channel = 0;
+  }
+  if (METAL_SETS.has(slug)) set.metalnessMap = loadTex(`textures/${slug}_metal.webp`);
+  pbrCache.set(slug, set);
+  return set;
 }
 
 function finish(
@@ -1404,6 +1454,8 @@ function std(set: PbrSet, rx: number, ry: number, opts: Partial<THREE.MeshStanda
     normalMap: clone(set.normalMap),
     normalScale: new THREE.Vector2(0.9, 0.9),
     roughnessMap: clone(set.roughnessMap),
+    ...(set.aoMap ? { aoMap: clone(set.aoMap), aoMapIntensity: 0.85 } : {}),
+    ...(set.metalnessMap ? { metalnessMap: clone(set.metalnessMap) } : {}),
     roughness: 1, // 粗糙度下限由 roughnessMap 控制（脏迹/潮湿处略低），防塑料感
     metalness: 0,
     envMapIntensity: 0.5, // 环境反射克制，金属/玻璃单独调高
@@ -1414,19 +1466,20 @@ function std(set: PbrSet, rx: number, ry: number, opts: Partial<THREE.MeshStanda
 export function createMaterials(mapId: MapId = 'castle'): CastleMaterials {
   if (mapId === 'hospital') {
     // 市立现代综合医院（废弃）：冷白墙面/青瓷砖裙/浅灰地砖，与古堡暖石木强反差
-    const upper = hospitalUpper();
-    const lower = hospitalLower();
-    const tile = tileFloor();
-    const metal = paintedMetal();
-    const lino = linoleum();
+    // 写实化：CC0 真实 PBR（旧漆剥落墙/瓷砖裙/水磨石地砖/绿漆锈蚀设备/锈铁/吊顶）
+    const upper = pbrSet('plaster');
+    const lower = pbrSet('tiles');
+    const tile = pbrSet('hospfloor');
+    const metal = pbrSet('paintedmetal');
+    const lino = pbrSet('terrazzo');
     const files = fileBoxes();
-    const ironSet = iron();
-    const ceil = ceilingTiles();
+    const ironSet = pbrSet('rust');
+    const ceil = pbrSet('ceiling');
     return {
-      stone: std(upper, 3, 1.4, { color: 0xb8bcae }), // 外墙上半斑驳冷白
-      plaster: std(upper, 3, 1.4, { color: 0xbcbfb0 }), // 内墙上半冷白
-      floor: std(tile, 11, 8, { color: 0xa9ada0, roughness: 0.72 }), // 破损浅灰地砖，潮湿处反光
-      darkWood: std(metal, 1, 1, { color: 0x8f978c, metalness: 0.3, roughness: 0.78, envMapIntensity: 0.6 }), // 设备锈蚀积灰（灰青漆面金属：床架/铁皮柜/推车）
+      stone: std(upper, 3, 1.4, { color: 0x9aa294 }), // 外墙上半斑驳冷白
+      plaster: std(upper, 3, 1.4, { color: 0xa8ada0 }), // 内墙上半冷白
+      floor: std(tile, 11, 8, { color: 0x8f948a, roughness: 0.55, envMapIntensity: 0.9 }), // 破损浅灰地砖，潮湿处反光
+      darkWood: std(metal, 1, 1, { color: 0x7d8a80, metalness: 0.55, roughness: 0.72, envMapIntensity: 0.7 }), // 设备锈蚀积灰（灰青漆面金属：床架/铁皮柜/推车）
       carpet: std(lino, 2, 6, { color: 0x9aa79c }), // 褪色油毡
       iron: std(ironSet, 1, 1, { metalness: 0.5, roughness: 0.76, envMapIntensity: 0.8 }), // 生锈铁栏/门框
       books: std(files, 1, 1, { color: 0xb4bab0 }), // 档案盒/药瓶排
@@ -1459,24 +1512,26 @@ export function createMaterials(mapId: MapId = 'castle'): CastleMaterials {
         map: vineTex(), transparent: true, alphaTest: 0.18, roughness: 1,
         side: THREE.DoubleSide,
       }),
-      wallLower: std(lower, 3, 0.9, { color: 0x84a89c, roughness: 0.68 }), // 下半青色瓷砖裙略反光
-      ceiling: std(ceil, 10, 7, { color: 0x9ba094 }) // 吊顶发黄,
+      wallLower: std(lower, 3, 0.9, { color: 0x6f968a, roughness: 0.42, envMapIntensity: 0.9 }), // 下半青色瓷砖裙略反光
+      ceiling: std(ceil, 10, 7, { color: 0x7e8276, roughness: 0.95 }) // 吊顶发黄,
     };
   }
   if (mapId === 'school') {
     // 午夜废弃学校：主体室内全旧化水泥/混凝土（同一套 PBR 复用，UV 缩放区分），
     // 外立面红砖在 school.ts 单独保留（参考图）；课桌椅少量破旧木板（灰化降饱和）
-    const conc = concrete();
-    const terra = terrazzo();
-    const woodSet = darkWood();
+    // 写实化：CC0 真实 PBR（剥落旧漆墙/混凝土柱梯/湿水磨石/旧木课桌/锈铁门/瓷砖墙裙/吊顶）
+    const conc = pbrSet('concrete');
+    const wallSet = pbrSet('plaster');
+    const terra = pbrSet('terrazzo');
+    const woodSet = pbrSet('wood');
     const bookSet = books();
-    const ironSet = iron();
+    const ironSet = pbrSet('rust');
     return {
-      stone: std(conc, 3, 1.4, { color: 0xc3cbce, roughness: 0.93, metalness: 0 }), // 立柱/楼梯/护栏冷灰水泥
-      plaster: std(conc, 3, 1.4, { color: 0xc9d1d4, roughness: 0.93, metalness: 0 }), // 室内墙面素水泥
-      floor: std(terra, 10, 7, { color: 0xaeb8bc, roughness: 0.38, metalness: 0.08, envMapIntensity: 1.15 }), // 湿水磨石：低粗糙度拉出灯光纵向高光（十四樓式湿地面）
-      darkWood: std(woodSet, 1, 1, { color: 0x7d7a6e, roughness: 0.94 }), // 破旧木板课桌椅（灰化）
-      carpet: std(conc, 2, 6, { color: 0x9aa4a8, roughness: 0.94, metalness: 0 }),
+      stone: std(conc, 3, 1.4, { color: 0x9aa4a8, roughness: 0.93, metalness: 0 }), // 立柱/楼梯/护栏冷灰水泥
+      plaster: std(wallSet, 3, 1.4, { color: 0x98a2a4, roughness: 0.94, metalness: 0 }), // 室内墙面素水泥
+      floor: std(terra, 10, 7, { color: 0x8b979c, roughness: 0.34, metalness: 0.05, envMapIntensity: 1.25 }), // 湿水磨石：低粗糙度拉出灯光纵向高光（十四樓式湿地面）
+      darkWood: std(woodSet, 1, 1, { color: 0x8a8578, roughness: 0.92 }), // 破旧木板课桌椅（灰化）
+      carpet: std(conc, 2, 6, { color: 0x7e888c, roughness: 0.94, metalness: 0 }),
       iron: std(ironSet, 1, 1, { metalness: 0.45, roughness: 0.82, envMapIntensity: 0.7 }),
       books: std(bookSet, 1, 1, { color: 0x9a9484 }),
       brass: new THREE.MeshStandardMaterial({ color: 0x8a743c, metalness: 0.75, roughness: 0.55, envMapIntensity: 0.9 }),
@@ -1508,24 +1563,25 @@ export function createMaterials(mapId: MapId = 'castle'): CastleMaterials {
         map: vineTex(), transparent: true, alphaTest: 0.18, roughness: 1,
         side: THREE.DoubleSide,
       }),
-      wallLower: std(conc, 3, 0.9, { color: 0x8d979c, roughness: 0.94, metalness: 0 }), // 水泥墙裙（暗青灰）
-      ceiling: std(conc, 10, 7, { color: 0xa7b0b4, roughness: 0.95, metalness: 0 }), // 水泥天花板
+      wallLower: std(pbrSet('tiles'), 3, 0.9, { color: 0x74907f, roughness: 0.45, metalness: 0, envMapIntensity: 0.85 }), // 水泥墙裙（暗青灰）
+      ceiling: std(pbrSet('ceiling'), 10, 7, { color: 0x84887e, roughness: 0.95, metalness: 0 }), // 水泥天花板
     };
   }
-  const stone = stoneWall();
-  const plasterSet = plaster();
-  const floorSet = woodFloor();
-  const woodSet = darkWood();
-  const carpetSet = carpet();
-  const ironSet = iron(true); // 古堡烛台/栏杆/铁链重锈
+  // 写实化：CC0 真实 PBR（中世纪石墙/剥落灰泥/旧木板地/暗红织毯/重锈铁）
+  const stone = pbrSet('bricks');
+  const plasterSet = pbrSet('plaster');
+  const floorSet = pbrSet('wood');
+  const woodSet = pbrSet('wood');
+  const carpetSet = pbrSet('carpet');
+  const ironSet = pbrSet('rust');
   const bookSet = books();
   return {
     // 破败整体色调：冷灰降饱和（color 乘子压暖色），但不压暗到看不清路
-    stone: std(stone, 3, 1.4, { normalScale: new THREE.Vector2(1.25, 1.25), color: 0xa6a9a2 }),
-    plaster: std(plasterSet, 3, 1.4, { color: 0xa19c90 }),
-    floor: std(floorSet, 8, 6, { color: 0x9b9487 }),
-    darkWood: std(woodSet, 1, 1, { color: 0x9a8f80 }),
-    carpet: std(carpetSet, 2, 6, { color: 0x8d7f7a }),
+    stone: std(stone, 3, 1.4, { normalScale: new THREE.Vector2(1.25, 1.25), color: 0x8d9188 }),
+    plaster: std(plasterSet, 3, 1.4, { color: 0x99938a }),
+    floor: std(floorSet, 8, 6, { color: 0x8a8074, roughness: 0.85 }),
+    darkWood: std(woodSet, 1, 1, { color: 0x7d7466, roughness: 0.9 }),
+    carpet: std(carpetSet, 2, 6, { color: 0x6e5a58, roughness: 0.98 }),
     iron: std(ironSet, 1, 1, { metalness: 0.4, roughness: 0.88, envMapIntensity: 0.7 }),
     books: std(bookSet, 1, 1, { color: 0x948d7e }),
     brass: new THREE.MeshStandardMaterial({ color: 0x6e582a, metalness: 0.75, roughness: 0.62, envMapIntensity: 0.9 }), // 黄铜氧化发乌（钥匙另有反光不靠它）
@@ -1555,8 +1611,8 @@ export function createMaterials(mapId: MapId = 'castle'): CastleMaterials {
       map: vineTex(true), transparent: true, alphaTest: 0.18, roughness: 1,
       side: THREE.DoubleSide,
     }),
-    wallLower: std(stone, 3, 0.9, { color: 0x8b8d86 }),
-    ceiling: std(woodSet, 6, 4, { color: 0x554f45 }), // 梁面烟熏发黑
+    wallLower: std(stone, 3, 0.9, { color: 0x767a72 }),
+    ceiling: std(woodSet, 6, 4, { color: 0x4c463e, roughness: 0.95 }), // 梁面烟熏发黑
   };
 }
 
@@ -1569,6 +1625,8 @@ export function clearRepeatMatCache() {
     m.map?.dispose();
     m.normalMap?.dispose();
     m.roughnessMap?.dispose();
+    m.aoMap?.dispose();
+    m.metalnessMap?.dispose();
     m.emissiveMap?.dispose();
     m.dispose();
   }
@@ -1581,7 +1639,7 @@ export function repeatMat(base: THREE.MeshStandardMaterial, rx: number, ry: numb
   if (cached) return cached;
   const m = base.clone();
   rx = qx; ry = qy;
-  for (const key of ['map', 'normalMap', 'roughnessMap'] as const) {
+  for (const key of ['map', 'normalMap', 'roughnessMap', 'aoMap', 'metalnessMap'] as const) {
     const t = m[key];
     if (t) {
       const c = t.clone();

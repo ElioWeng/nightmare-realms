@@ -620,7 +620,7 @@ export class Game {
           uExposure: { value: Game.BASE_EXPOSURE },
           uVignette: { value: 0.34 },
           uGrain: { value: 0.024 },
-          uGrade: { value: 0 }, // 1=学校青橙调色+灯管泛光（十四樓式），古堡/医院 0 不变
+          uGrade: { value: 1 }, // 调色强度：学校1 青橙 / 医院0.8 冷青 / 古堡0.6 暖冷（写实化三图统一）
           uTexel: { value: new THREE.Vector2(1 / 960, 1 / 540) },
         },
         vertexShader: /* glsl */`
@@ -647,10 +647,15 @@ export class Game {
             return c * smoothstep(0.85, 1.9, l); // 只让灯管/暖窗等高亮溢出
           }
           void main() {
-            vec3 color = texture2D(tDiffuse, vUv).rgb;
+            // 轻微色差：只在画面边缘错开红/蓝通道（镜头感，不糊中心）
+            vec2 caDir = (vUv - 0.5) * 0.0035 * uGrade;
+            vec3 color = vec3(
+              texture2D(tDiffuse, vUv + caDir).r,
+              texture2D(tDiffuse, vUv).g,
+              texture2D(tDiffuse, vUv - caDir).b);
             // ACES Filmic（与 three 内置同曲线）+ 曝光校准
             color *= uExposure;
-            if (uGrade > 0.5) {
+            if (uGrade > 0.05) {
               // 轻泛光：8 向采样高亮区（单 pass 近似 Bloom，低档后处理关=自动关）
               vec3 glow = bright(vUv) * 0.22;
               for (int i = 0; i < 8; i++) {
@@ -663,12 +668,13 @@ export class Game {
             }
             color = clamp((color * (2.51 * color + 0.03))
               / (color * (2.43 * color + 0.59) + 0.14), 0.0, 1.0);
-            if (uGrade > 0.5) {
-              // 青橙调色：阴影偏青绿、高光偏暖橙、整体降饱和（红色道具成饱和锚点）
+            {
+              // 电影调色（强度 uGrade）：阴影偏青、高光偏暖、降饱和、轻对比 S 曲线
               float lum0 = dot(color, vec3(0.2126, 0.7152, 0.0722));
-              color = mix(vec3(lum0), color, 0.86);
-              color += (1.0 - smoothstep(0.0, 0.55, lum0)) * vec3(-0.006, 0.011, 0.016);
-              color += smoothstep(0.45, 1.0, lum0) * vec3(0.032, 0.008, -0.024);
+              color = mix(vec3(lum0), color, 1.0 - 0.14 * uGrade);
+              color += (1.0 - smoothstep(0.0, 0.55, lum0)) * vec3(-0.006, 0.011, 0.016) * uGrade;
+              color += smoothstep(0.45, 1.0, lum0) * vec3(0.032, 0.008, -0.024) * uGrade;
+              color = mix(color, color * color * (3.0 - 2.0 * color), 0.16 * uGrade);
               color = clamp(color, 0.0, 1.0);
             }
             // 轻微暗角（App 层基础/危险/压迫暗角仍叠加其上）
@@ -732,7 +738,7 @@ export class Game {
     if (this.postEnabled && this.postRT && this.postMat) {
       this.postMat.uniforms.uTime.value = t;
       this.postMat.uniforms.uExposure.value = this.renderer.toneMappingExposure;
-      this.postMat.uniforms.uGrade.value = this.mapId === 'school' ? 1 : 0;
+      this.postMat.uniforms.uGrade.value = this.mapId === 'school' ? 1 : this.mapId === 'hospital' ? 0.8 : 0.6;
       (this.postMat.uniforms.uTexel.value as THREE.Vector2)
         .set(1 / Math.max(2, this.postRT.width), 1 / Math.max(2, this.postRT.height));
       this.renderer.setRenderTarget(this.postRT);
@@ -4770,24 +4776,36 @@ export class Game {
   }
 
   private pickPatrolTarget(g: Ghost) {
+    // 跨楼层巡逻（Ma 2026-12-27 报「上了楼女鬼一直在1楼」）：旧版选点被
+    // homeFloor 锁死在本层，学校合闸 homeFloor=0 后永远只巡 1F。
+    // 现在巡逻覆盖全部可达楼层（锁门边在 findPath 里禁用，未解锁楼层自然去不了），
+    // 并偏向玩家所在楼层：玩家在几楼，她大概率巡到几楼（走楼梯航点链上楼）。
     const nodes = this.castle.waypoints;
     const from = this.nearestNode(g.pos, g.pos);
+    g.homeFloor = clamp(Math.round(g.pos.y / this.floorH), 0, this.floorCount - 1);
+    const playerFloorY = Math.round(this.player.y / this.floorH) * this.floorH;
     let fallback: number[] = [];
-    for (let tries = 0; tries < 32; tries++) {
-      const cand = (Math.random() * nodes.length) | 0;
+    let anyFloor: number[] = [];
+    // 玩家楼层节点池：65% 直接从池里抽（随机全图抽命中玩家层概率太低，巡不到上层）
+    const playerFloorNodes: number[] = [];
+    nodes.forEach((w, i) => { if (Math.abs(w.y - playerFloorY) < 2.5) playerFloorNodes.push(i); });
+    for (let tries = 0; tries < 48; tries++) {
+      const cand = playerFloorNodes.length > 0 && Math.random() < 0.65
+        ? playerFloorNodes[(Math.random() * playerFloorNodes.length) | 0]
+        : (Math.random() * nodes.length) | 0;
       const w = nodes[cand];
       const path = this.findPath(from, cand);
-      if (path.length === 0) continue; // 不可达节点不选（防卡死等重选）
+      if (path.length === 0) continue; // 不可达（含未解锁楼层）不选
       if (fallback.length === 0) fallback = path;
       const dFromMonster = Math.hypot(w.x - g.pos.x, w.z - g.pos.z) + Math.abs(w.y - g.pos.y);
       const dFromPlayer = Math.hypot(w.x - this.player.x, w.z - this.player.z) + Math.abs(w.y - this.player.y);
-      const homeY = g.homeFloor * this.floorH;
-      if (dFromMonster > 9 && dFromPlayer > 6 && Math.abs(w.y - homeY) < 2.5) {
-        g.path = path; g.pathIdx = 0; return;
-      }
+      if (dFromMonster <= 9 || dFromPlayer <= 6) continue;
+      if (anyFloor.length === 0) anyFloor = path;
+      g.path = path; g.pathIdx = 0; g.detour = []; return;
     }
-    g.path = fallback;
+    g.path = anyFloor.length > 0 ? anyFloor : fallback;
     g.pathIdx = 0;
+    g.detour = [];
   }
 
   private pathTo(g: Ghost, pos: THREE.Vector3) {
@@ -5095,7 +5113,13 @@ export class Game {
         g.repathTimer = g.state === 'chase' ? 0.55 : 1.4;
         const goal = g.lastKnown;
         const goalNode = this.nearestNode(goal, goal);
-        if (g.path.length === 0 || g.pathIdx >= g.path.length || g.path[g.path.length - 1] !== goalNode) {
+        // 当前路径终点已在目标附近就别重算（Ma 2026-12-27 女鬼上不了楼根因之四）：
+        // 追击/警觉每 0.55/1.4s 重算会把最近航点选回身后楼梯节点，路径反复重置，
+        // 她在中央楼梯折返平台上下打转永远上不去；巡逻不重算所以能跨层。
+        const endNode = g.path.length > 0 ? this.castle.waypoints[g.path[g.path.length - 1]] : null;
+        const pathStillGood = endNode !== null && g.pathIdx < g.path.length
+          && Math.hypot(endNode.x - goal.x, endNode.z - goal.z) + Math.abs(endNode.y - goal.y) < 7;
+        if (!pathStillGood && (g.path.length === 0 || g.pathIdx >= g.path.length || g.path[g.path.length - 1] !== goalNode)) {
           // 已到最后已知位置附近还找不到人：转搜寻，不原地反复重算同一条路卡在中间
           if (g.state === 'chase' && !visibleTarget
             && Math.hypot(g.pos.x - goal.x, g.pos.z - goal.z) < 1.6
@@ -5332,9 +5356,21 @@ export class Game {
         const targetYaw = Math.atan2(-dx, -dz);
         g.yaw = angleLerp(g.yaw, targetYaw, Math.min(1, dt * (g.state === 'chase' ? 7 : 3.5)));
       }
-      // 高度跟随楼梯坡面（怪物不采样家具顶面，不爬桌子）
-      const ground = groundHeightAt(g.pos.x, g.pos.z, g.pos.y + 0.4, { furniture: false });
-      g.pos.y = lerp(g.pos.y, ground, Math.min(1, dt * 8));
+      // 楼梯航点高度跟随（Ma 2026-12-27 女鬼上不了楼根因之二）：折返梯井中央
+      // 地面采样=井道坠落 0，她切角跨井/跨跑时高度被地面采样强拉回下层、最近
+      // 航点又指回下层，在中央楼梯无限上下打转。目标航点与当前高度差明显且
+      // 距离近时，只按航点高度飘移（她本就是飘的），跳过地面采样。
+      if (moveTarget && Math.abs(moveTarget.y - g.pos.y) > 0.05
+        && Math.hypot(moveTarget.x - g.pos.x, moveTarget.z - g.pos.z) < 4.6) {
+        g.pos.y = lerp(g.pos.y, moveTarget.y, Math.min(1, dt * 4));
+      } else {
+        // 高度跟随楼梯坡面（怪物不采样家具顶面，不爬桌子）
+        const ground = groundHeightAt(g.pos.x, g.pos.z, g.pos.y + 0.4, { furniture: false });
+        // 脚下是梯井/深坑但目标航点在本层：飘住不坠（跨跑入口平台切角防掉层）
+        if (!(moveTarget && ground < g.pos.y - 1.0 && moveTarget.y > ground + 1.0)) {
+          g.pos.y = lerp(g.pos.y, ground, Math.min(1, dt * 8));
+        }
+      }
     }
 
     // 贴脸才抓：女鬼必须冲到玩家面前 0.72m 内且无遮挡（隔墙/隔家具不抓）。

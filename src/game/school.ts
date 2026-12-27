@@ -1197,6 +1197,18 @@ export function buildSchool(b: Builder): CastleData {
   {
     const byFloor = Array.from({ length: FLOORS }, (_, f) =>
       b.colliders.filter((c) => c.tag !== 'roomdoor' && c.maxY > f * F + 0.15 && c.minY < f * F + 2.05));
+    // 禁止航点边横穿梯井（Ma 2026-12-27 女鬼上不了楼根因之三）：到达平台节点
+    // (2,4,-13.6) 与下一跑起点 (-2,4,-13.6) 同高通视被直连，她横穿井道中央时
+    // 地面采样=坠落，高度被拽回下层无限打转。跨跑必须经入口平台节点绕行。
+    const crossesStairWell = (a: Waypoint, c: Waypoint): boolean => {
+      for (const st of STAIRS) {
+        const mid = (st.x0 + st.x1) / 2;
+        const inStair = (w: Waypoint) => w.x > st.x0 && w.x < st.x1
+          && st.entryZ - w.z > st.land + 0.15 && st.entryZ - w.z < st.land + st.run + st.land;
+        if (inStair(a) && inStair(c) && (a.x - mid) * (c.x - mid) < 0) return true;
+      }
+      return false;
+    };
     const cell = 5;
     const grid = new Map<string, number[]>();
     waypoints.forEach((wp, i) => {
@@ -1215,7 +1227,7 @@ export function buildSchool(b: Builder): CastleData {
           if (Math.abs(a.y - c.y) > 0.1) continue;
           const d = Math.hypot(a.x - c.x, a.z - c.z);
           if (d > 9.5 || d < 0.01) continue;
-          if (hasLineOfSight(byFloor[a.floor], a.x, a.y, a.z, c.x, c.y, c.z,
+          if (!crossesStairWell(a, c) && hasLineOfSight(byFloor[a.floor], a.x, a.y, a.z, c.x, c.y, c.z,
             { bodyBlock: true, ignoreRoomDoors: true })) link(i, j);
         }
       }
@@ -1234,7 +1246,7 @@ export function buildSchool(b: Builder): CastleData {
           if (Math.abs(a.y - c.y) > 4.1) continue;
           if (Math.abs(a.y - c.y) > 0.1 && Math.hypot(a.x - c.x, a.z - c.z) < 1.5) continue;
           const d = Math.hypot(a.x - c.x, a.z - c.z) + Math.abs(a.y - c.y) * 2;
-          const los = hasLineOfSight(b.colliders, a.x, a.y, a.z, c.x, c.y, c.z,
+          const los = !crossesStairWell(a, c) && hasLineOfSight(b.colliders, a.x, a.y, a.z, c.x, c.y, c.z,
             { bodyBlock: true, ignoreRoomDoors: true });
           const score = los ? d : 1000 + d;
           if (score < bestScore) { bestScore = score; bestA = i; bestC = j; }
@@ -1980,6 +1992,41 @@ export function buildSchool(b: Builder): CastleData {
       }
     }
     merged(wallStains, m.stain, b.group);
+    // 写实化细节：走廊踢脚线（墙根暗压条，遮墙地接缝）+ 教室门框压条 + 天花水渍
+    const skirt: THREE.BufferGeometry[] = [];
+    for (let f = 0; f < FLOORS; f++) {
+      const y = f * F;
+      push(skirt, new THREE.BoxGeometry(59.6, 0.14, 0.04), 0, y + 0.07, -11.32);
+      push(skirt, new THREE.BoxGeometry(59.6, 0.14, 0.04), 0, y + 0.07, -8.18);
+      for (const sx of [-1, 1]) {
+        push(skirt, new THREE.BoxGeometry(0.04, 0.14, 22.6), sx * 22.82, y + 0.07, 3.5);
+        push(skirt, new THREE.BoxGeometry(0.04, 0.14, 22.6), sx * 20.18, y + 0.07, 3.5);
+      }
+    }
+    merged(skirt, darkMat, b.group);
+    const trims: THREE.BufferGeometry[] = [];
+    for (const r of ROOMS) {
+      const y = r.floor * F;
+      const tx = r.door.nz, tz = r.door.nx;
+      const ry = Math.atan2(r.door.nx, r.door.nz);
+      for (const sd of [-1, 1]) {
+        push(trims, new THREE.BoxGeometry(0.09, 2.56, 0.05),
+          r.door.x + tx * sd * 0.82 + r.door.nx * 0.2, y + 1.28,
+          r.door.z + tz * sd * 0.82 + r.door.nz * 0.2, 0, ry, 0);
+      }
+      push(trims, new THREE.BoxGeometry(1.73, 0.09, 0.05),
+        r.door.x + r.door.nx * 0.2, y + 2.6, r.door.z + r.door.nz * 0.2, 0, ry, 0);
+    }
+    merged(trims, rustMat, b.group);
+    const ceilStains: THREE.BufferGeometry[] = [];
+    for (let f = 0; f < FLOORS; f++) {
+      for (let i = 0; i < 7; i++) {
+        push(ceilStains, new THREE.PlaneGeometry(1.6 + rnd() * 2, 1.6 + rnd() * 2),
+          -27 + rnd() * 54, f * F + 3.58, -9.75 + (rnd() - 0.5) * 2.4,
+          Math.PI / 2, 0, rnd() * 3.14);
+      }
+    }
+    merged(ceilStains, m.stain, b.group);
   }
   b.group.add(fxGroup);
 

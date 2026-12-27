@@ -1382,17 +1382,16 @@ export function buildHospital(b: Builder): CastleData {
       '我们撤离那天没带走任何东西。特护病房的门我亲手锁上，卡藏在哪儿我已经记不清了——如果她还在等，就让她等着荧光灯熄灭吧。别替我们开门。');
   }
 
-  // ---------- 12 个更衣柜（每层 4 个，走廊/大厅边贴墙，图紫方块大致位置） ----------
+  // ---------- 躲藏柜（Ma 12-27：医院走廊不要有衣柜）----------
+  // 原12个走廊/大厅更衣柜全部删除；只保留房内6个（每层2个，贴房间外墙，
+  // 不在走廊/大厅/门口），躲藏公平规则与柜内门禁卡照旧。
   const wardrobes: Wardrobe[] = [];
   {
     const spots: [number, number, number, number][] = [
-      // [floor, x, z, facingAngle] facing 向量 = (sin, cos)
-      [0, -19, -7.65, Math.PI], [0, -14.35, -5.2, Math.PI / 2],
-      [0, 14.35, 5.95, -Math.PI / 2], [0, 20, 7.65, 0],
-      [1, 18, -7.65, Math.PI], [1, -14.35, 4.5, Math.PI / 2],
-      [1, 14.35, -5.2, -Math.PI / 2], [1, -18, 7.65, 0],
-      [2, -20, -7.65, Math.PI], [2, -14.35, 5.5, Math.PI / 2],
-      [2, 14.35, -5.2, -Math.PI / 2], [2, 18, 7.65, 0],
+      // [floor, x, z, facingAngle] facing 向量 = (sin, cos)，均为房间内
+      [0, -32.7, -11, Math.PI / 2], [0, 32.7, 11, -Math.PI / 2],
+      [1, -32.7, 11, Math.PI / 2], [1, 32.7, -11, -Math.PI / 2],
+      [2, -32.7, -11, Math.PI / 2], [2, 32.7, 11, -Math.PI / 2],
     ];
     spots.forEach(([f, x, z, a], i) => {
       wardrobes.push(b.wardrobe(x, f * F, z, new THREE.Vector3(Math.sin(a), 0, Math.cos(a)), i));
@@ -1444,11 +1443,11 @@ export function buildHospital(b: Builder): CastleData {
       });
     }
     const lockerRooms = [
-      '1F 北走廊西更衣柜内', '1F 大厅西更衣柜内', '1F 大厅东更衣柜内', '1F 南走廊东更衣柜内',
-      '2F 北走廊东更衣柜内', '2F 大厅西更衣柜内', '2F 大厅东更衣柜内', '2F 南走廊西更衣柜内',
-      '3F 北走廊西更衣柜内', '3F 大厅西更衣柜内', '3F 大厅东更衣柜内', '3F 南走廊东更衣柜内',
+      '1F 西侧房内更衣柜内', '1F 东侧房内更衣柜内',
+      '2F 西侧房内更衣柜内', '2F 东侧房内更衣柜内',
+      '3F 西侧房内更衣柜内', '3F 东侧房内更衣柜内',
     ];
-    const lockerFloors = [0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2];
+    const lockerFloors = [0, 0, 1, 1, 2, 2];
     wardrobes.forEach((w, i) => {
       keySpots.push({
         floor: lockerFloors[i], room: lockerRooms[i], roomKey: lockerRooms[i],

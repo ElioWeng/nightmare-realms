@@ -341,16 +341,25 @@ export function buildHouse(b: Builder): CastleData {
     const topB = (i + 1) * 0.2, xc = 1.8 + (i + 0.5) * 0.3;
     b.box(0.32, topB, 1.3, m.stone, xc, topB / 2, 5.6, { shadow: true }); // B1梯实心梯身
     b.box(0.34, 0.045, 1.34, m.floor, xc, topB - 0.022, 5.6);
-    // 两侧栏杆墙分段（随坡高+0.95，碰撞挡人/镜头不穿梯井）
-    if (i < 17) for (const sx of [1.86, 3.44]) // 顶部3级留侧出口上2F楼板
-      b.box(0.09, 0.95, 0.32, m.plaster, sx, top2 + 0.475, zc, { collide: true, blocksSight: false, shadow: true });
-    b.box(0.32, 0.95, 0.09, m.plaster, xc, topB + 0.475, 6.26, { collide: true, blocksSight: false, shadow: true });
-    if (i < 15) b.box(0.32, 0.95, 0.09, m.plaster, xc, topB + 0.475, 4.94, { collide: true, blocksSight: false, shadow: true }); // 顶部北侧出口
+    // 栏杆（Ma截图:实心侧墙像大木梁挡视线）:低踢脚+细立柱+扶手,碰撞仍挡人
+    if (i < 17) for (const sx of [1.86, 3.44]) { // 顶部3级留侧出口上2F楼板
+      b.box(0.07, 0.16, 0.32, m.darkWood, sx, top2 + 0.08, zc, { shadow: true });
+      b.box(0.045, 0.82, 0.045, m.darkWood, sx, top2 + 0.52, zc, { shadow: true });
+      b.invisibleCollider(sx - 0.06, sx + 0.06, zc - 0.17, zc + 0.17, top2, top2 + 0.95);
+    }
+    b.box(0.32, 0.16, 0.07, m.darkWood, xc, topB + 0.08, 6.26, { shadow: true });
+    b.box(0.045, 0.82, 0.045, m.darkWood, xc, topB + 0.52, 6.26, { shadow: true });
+    b.invisibleCollider(xc - 0.17, xc + 0.17, 6.2, 6.32, topB, topB + 0.95);
+    if (i < 15) {
+      b.box(0.32, 0.16, 0.07, m.darkWood, xc, topB + 0.08, 4.94, { shadow: true });
+      b.box(0.045, 0.82, 0.045, m.darkWood, xc, topB + 0.52, 4.94, { shadow: true });
+      b.invisibleCollider(xc - 0.17, xc + 0.17, 4.88, 5.0, topB, topB + 0.95);
+    } // 顶部北侧出口
   }
   // 斜扶手（跟坡度）+ 立柱
-  const rail2 = b.box(0.08, 0.08, 7.3, m.darkWood, 1.86, F + 2.95, -3.25, { shadow: true });
+  const rail2 = b.box(0.055, 0.055, 6.6, m.darkWood, 1.86, F + 2.92, -3.25, { shadow: true });
   rail2.rotation.x = Math.atan2(F, 6);
-  const rail2b = b.box(0.08, 0.08, 7.3, m.darkWood, 3.44, F + 2.95, -3.25, { shadow: true });
+  const rail2b = b.box(0.055, 0.055, 6.6, m.darkWood, 3.44, F + 2.92, -3.25, { shadow: true });
   rail2b.rotation.x = Math.atan2(F, 6);
   b.invisibleCollider(1.75, 3.55, -6.5, -6.15, F * 2 - 0.6, F * 2 + 3); // 梯顶北墙防穿
   b.invisibleCollider(7.75, 8.1, 4.85, 6.35, F - 0.6, F + 3); // B1梯顶东墙防穿

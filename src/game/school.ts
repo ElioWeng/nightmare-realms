@@ -1325,71 +1325,364 @@ export function buildSchool(b: Builder): CastleData {
   let gateCollider!: PuzzleData['gateCollider'];
   {
     slab(-30, 30, 15, 56, 0);
-    const concMat = repeatMat(m.plaster, 14, 10);
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(60, 41), concMat);
+    // ===== 操场写实化（Ma 12-27）：塑胶跑道/篮球场/足球门/升旗台/看台/
+    // 围墙铁丝网/树木花坛/路灯/褪色标线/落叶杂物/积水湿反光。
+    // 中央铁门动线（x -2..2 → z56）与侧门（x±21.5,z15）保持畅通，无柜子绕桩。
+    const pgMax = (() => { try { return localStorage.getItem('nightmare-quality3') === 'max'; } catch { return false; } })();
+    let pgSeed = 20261227;
+    const prnd = () => { pgSeed = (pgSeed * 1103515245 + 12345) & 0x7fffffff; return pgSeed / 0x7fffffff; };
+    const pgCanvas = (size: number, draw: (c: CanvasRenderingContext2D, s: number) => void) => {
+      const cv = document.createElement('canvas'); cv.width = size; cv.height = size;
+      draw(cv.getContext('2d')!, size);
+      const tex = new THREE.CanvasTexture(cv);
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 16;
+      return tex;
+    };
+    // 地面整幅顶视图贴图（最高档2048）：水泥板缝/裂缝/污渍/褪色标线/落叶
+    const groundTex = (() => {
+      const S = pgMax ? 2048 : 1024;
+      const cv = document.createElement('canvas'); cv.width = S; cv.height = Math.round(S * 41 / 60);
+      const c = cv.getContext('2d')!; const W = cv.width, H = cv.height;
+      const X = (x: number) => (x + 30) / 60 * W, Z = (z: number) => (z - 15) / 41 * H;
+      c.fillStyle = '#6d6b64'; c.fillRect(0, 0, W, H);
+      for (let i = 0; i < S * 6; i++) { // 水泥骨料噪点
+        const v = 58 + prnd() * 46;
+        c.fillStyle = `rgba(${v | 0},${v * 0.98 | 0},${v * 0.9 | 0},0.35)`;
+        c.fillRect(prnd() * W, prnd() * H, 2.2, 2.2);
+      }
+      for (let i = 0; i < 90; i++) { // 潮湿污渍/青苔
+        const x = prnd() * W, y = prnd() * H, r = 20 + prnd() * 130;
+        const g = c.createRadialGradient(x, y, 2, x, y, r);
+        g.addColorStop(0, i % 4 ? 'rgba(34,38,40,0.30)' : 'rgba(52,62,44,0.28)');
+        g.addColorStop(1, 'rgba(0,0,0,0)'); c.fillStyle = g;
+        c.fillRect(x - r, y - r, r * 2, r * 2);
+      }
+      c.strokeStyle = 'rgba(22,22,20,0.65)'; c.lineWidth = Math.max(2, S / 512);
+      for (let x = -30; x <= 30; x += 5) { c.beginPath(); c.moveTo(X(x), 0); c.lineTo(X(x), H); c.stroke(); }
+      for (let z = 15; z <= 56; z += 5.125) { c.beginPath(); c.moveTo(0, Z(z)); c.lineTo(W, Z(z)); c.stroke(); }
+      c.strokeStyle = 'rgba(16,16,15,0.8)';
+      for (let i = 0; i < 46; i++) { // 裂缝
+        c.lineWidth = 1 + prnd() * 2; c.beginPath();
+        let x = prnd() * W, y = prnd() * H; c.moveTo(x, y);
+        for (let j = 0; j < 7; j++) { x += (prnd() - 0.5) * S * 0.09; y += (prnd() - 0.35) * S * 0.06; c.lineTo(x, y); }
+        c.stroke();
+      }
+      // 篮球场褪色标线（中央 28×15，绕桩区）
+      c.strokeStyle = 'rgba(214,218,210,0.5)'; c.lineWidth = Math.max(2, S / 340);
+      c.strokeRect(X(-14), Z(28), X(14) - X(-14), Z(43) - Z(28));
+      c.beginPath(); c.moveTo(X(0), Z(28)); c.lineTo(X(0), Z(43)); c.stroke();
+      c.beginPath(); c.arc(X(0), Z(35.5), (X(1.8) - X(0)), 0, Math.PI * 2); c.stroke();
+      for (const sx of [-1, 1]) {
+        c.strokeRect(X(sx * 14), Z(32.6), X(sx * 8.2) - X(sx * 14), Z(38.4) - Z(32.6));
+        c.beginPath(); c.arc(X(sx * 10), Z(35.5), X(6.75) - X(0), sx > 0 ? Math.PI / 2 : -Math.PI / 2, sx > 0 ? Math.PI * 1.5 : Math.PI / 2); c.stroke();
+      }
+      // 100米直道褪色道线（南侧）
+      c.strokeStyle = 'rgba(220,220,205,0.34)';
+      for (let i = 0; i <= 6; i++) {
+        c.beginPath(); c.moveTo(X(-24), Z(46.5 + i * 1.22)); c.lineTo(X(24), Z(46.5 + i * 1.22)); c.stroke();
+      }
+      for (let i = 0; i < 700; i++) { // 落叶/杂物斑点
+        c.fillStyle = ['rgba(96,74,40,0.5)', 'rgba(70,58,34,0.5)', 'rgba(110,88,48,0.42)'][i % 3];
+        c.save(); c.translate(prnd() * W, prnd() * H); c.rotate(prnd() * 3);
+        c.fillRect(0, 0, 3 + prnd() * 5, 2 + prnd() * 3); c.restore();
+      }
+      const tex = new THREE.CanvasTexture(cv);
+      tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 16;
+      return tex;
+    })();
+    const groundMat = repeatMat(m.plaster, 16, 11); // 保留PBR法线/粗糙（最高档2K）
+    groundMat.map = groundTex; groundMat.color.setHex(0xd2d6cc);
+    groundMat.roughness = 0.52; groundMat.metalness = 0.04; groundMat.envMapIntensity = 1.15; // 下雨湿反光
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(60, 41), groundMat);
     ground.rotation.x = -Math.PI / 2; ground.position.set(0, 0.02, 35.5);
     ground.receiveShadow = true; b.group.add(ground);
-    const trackMat = new THREE.MeshStandardMaterial({ color: 0x4a3230, roughness: 0.98 });
-    for (const [w2, d2] of [[46, 30], [40, 24]] as const) {
-      for (const sz of [-1, 1]) {
-        const line = new THREE.Mesh(new THREE.PlaneGeometry(w2, 0.55), trackMat);
-        line.rotation.x = -Math.PI / 2; line.position.set(0, 0.035, 35.5 + sz * d2 / 2);
-        b.group.add(line);
-        const line2 = new THREE.Mesh(new THREE.PlaneGeometry(0.55, d2), trackMat);
-        line2.rotation.x = -Math.PI / 2; line2.position.set(sz * w2 / 2, 0.035, 35.5);
-        b.group.add(line2);
+    // 塑胶跑道环（圆角矩形环面，颗粒贴图+褪色道线）
+    const trackTex = pgCanvas(pgMax ? 1024 : 512, (c, s) => {
+      c.fillStyle = '#74423c'; c.fillRect(0, 0, s, s);
+      for (let i = 0; i < s * 14; i++) {
+        const v = prnd();
+        c.fillStyle = v < 0.5 ? 'rgba(46,26,24,0.5)' : v < 0.85 ? 'rgba(122,72,62,0.45)' : 'rgba(150,140,128,0.35)';
+        c.fillRect(prnd() * s, prnd() * s, 2, 2);
       }
+      for (let i = 0; i < 26; i++) { // 磨损露水泥
+        const x = prnd() * s, y = prnd() * s, r = 14 + prnd() * 60;
+        const g = c.createRadialGradient(x, y, 2, x, y, r);
+        g.addColorStop(0, 'rgba(96,94,88,0.4)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+        c.fillStyle = g; c.fillRect(x - r, y - r, r * 2, r * 2);
+      }
+    });
+    trackTex.repeat.set(0.24, 0.24);
+    const roundedRect = (w: number, d: number, r: number) => {
+      const s = new THREE.Shape(); const x = -w / 2, y = -d / 2;
+      s.moveTo(x + r, y); s.lineTo(x + w - r, y); s.absarc(x + w - r, y + r, r, -Math.PI / 2, 0);
+      s.lineTo(x + w, y + d - r); s.absarc(x + w - r, y + d - r, r, 0, Math.PI / 2);
+      s.lineTo(x + r, y + d); s.absarc(x + r, y + d - r, r, Math.PI / 2, Math.PI);
+      s.lineTo(x, y + r); s.absarc(x + r, y + r, r, Math.PI, Math.PI * 1.5);
+      return s;
+    };
+    const ringMesh = (ow: number, od: number, iw: number, id: number, mat: THREE.Material, y: number) => {
+      const shape = roundedRect(ow, od, Math.min(ow, od) / 2 - 0.01);
+      shape.holes.push(roundedRect(iw, id, Math.min(iw, id) / 2 - 0.01) as unknown as THREE.Path);
+      const mesh = new THREE.Mesh(new THREE.ShapeGeometry(shape, 24), mat);
+      mesh.rotation.x = -Math.PI / 2; mesh.position.set(0, y, 35.5);
+      mesh.receiveShadow = true; b.group.add(mesh); return mesh;
+    };
+    ringMesh(52, 34, 43.6, 25.6, new THREE.MeshStandardMaterial({
+      map: trackTex, color: 0xc4b2a6, roughness: 0.62, metalness: 0.02, envMapIntensity: 0.9,
+    }), 0.035);
+    const laneMat = new THREE.MeshStandardMaterial({
+      color: 0xd8dcd2, roughness: 0.8, transparent: true, opacity: 0.42, depthWrite: false,
+    });
+    for (const inset of [0.25, 1.45, 2.65, 3.85]) {
+      ringMesh(52 - inset * 2, 34 - inset * 2, 51.82 - inset * 2, 33.82 - inset * 2, laneMat, 0.045);
     }
-    const puddleMat2 = new THREE.MeshStandardMaterial({ color: 0x2c3844, roughness: 0.08, metalness: 0.55, transparent: true, opacity: 0.82 });
-    for (const [px, pz, pr] of [[-12, 26, 3], [10, 40, 2.6], [-4, 48, 2.2], [16, 22, 1.8]] as const) {
-      const puddle = new THREE.Mesh(new THREE.CircleGeometry(pr, 20), puddleMat2);
-      puddle.rotation.x = -Math.PI / 2; puddle.position.set(px, 0.04, pz); puddle.scale.y = 0.55;
+    // 积水洼（雨夜倒影：低粗糙+环境反射，形状不规则）
+    const puddleMat2 = new THREE.MeshStandardMaterial({
+      color: 0x36444e, roughness: 0.05, metalness: 0.65, transparent: true, opacity: 0.85, envMapIntensity: 1.6,
+    });
+    for (const [px, pz, pr] of [[-12, 26, 3], [10, 40, 2.6], [-4, 48, 2.2], [16, 22, 1.8], [-19, 44, 2.4], [6, 30, 1.6], [-7, 38, 1.9], [20, 47, 2.1]] as const) {
+      const shape = new THREE.Shape();
+      for (let i = 0; i <= 14; i++) {
+        const a = i / 14 * Math.PI * 2, rr = pr * (0.72 + prnd() * 0.45);
+        const vx = Math.cos(a) * rr, vy = Math.sin(a) * rr * 0.55;
+        if (i === 0) shape.moveTo(vx, vy); else shape.lineTo(vx, vy);
+      }
+      const puddle = new THREE.Mesh(new THREE.ShapeGeometry(shape), puddleMat2);
+      puddle.rotation.x = -Math.PI / 2; puddle.position.set(px, 0.05, pz);
       b.group.add(puddle);
     }
+    // 围墙+墙垛+压顶+铁丝网（菱形网纹理）+斜撑刺丝
+    const chainTex = pgCanvas(256, (c, s) => {
+      c.clearRect(0, 0, s, s); c.strokeStyle = 'rgba(150,148,140,0.9)'; c.lineWidth = 2;
+      for (let i = -s; i < s * 2; i += 32) {
+        c.beginPath(); c.moveTo(i, 0); c.lineTo(i + s, s); c.stroke();
+        c.beginPath(); c.moveTo(i + s, 0); c.lineTo(i, s); c.stroke();
+      }
+    });
     const fenceMat = new THREE.MeshStandardMaterial({ color: 0x5a4636, roughness: 0.8, metalness: 0.5 });
     const perimeter = (x0: number, z0: number, x1: number, z1: number) => {
       const len = Math.hypot(x1 - x0, z1 - z0);
+      const ry = Math.atan2(x1 - x0, z1 - z0);
       const wall = new THREE.Mesh(new THREE.BoxGeometry(0.35, 2.6, len), repeatMat(m.plaster, len / 3, 0.9));
-      wall.position.set((x0 + x1) / 2, 1.3, (z0 + z1) / 2);
-      wall.rotation.y = Math.atan2(x1 - x0, z1 - z0);
+      wall.position.set((x0 + x1) / 2, 1.3, (z0 + z1) / 2); wall.rotation.y = ry;
       wall.castShadow = true; wall.receiveShadow = true; b.group.add(wall);
-      const n = Math.floor(len / 2.2);
+      const coping = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.14, len), repeatMat(m.stone, len / 3, 0.3));
+      coping.position.set((x0 + x1) / 2, 2.67, (z0 + z1) / 2); coping.rotation.y = ry;
+      coping.castShadow = true; b.group.add(coping);
+      const netTex = chainTex.clone(); netTex.needsUpdate = true;
+      netTex.repeat.set(len / 0.55, 2);
+      const net = new THREE.Mesh(new THREE.PlaneGeometry(len, 1.1),
+        new THREE.MeshStandardMaterial({
+          map: netTex, transparent: true, alphaTest: 0.25, side: THREE.DoubleSide,
+          color: 0x8a8578, roughness: 0.6, metalness: 0.6,
+        }));
+      net.position.set((x0 + x1) / 2, 3.3, (z0 + z1) / 2); net.rotation.y = ry + Math.PI / 2;
+      b.group.add(net);
+      const n = Math.floor(len / 3);
       for (let i = 0; i <= n; i++) {
         const t = n === 0 ? 0 : i / n;
-        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 1.1, 5), fenceMat);
-        post.position.set(x0 + (x1 - x0) * t, 3.1, z0 + (z1 - z0) * t);
-        post.rotation.z = 0.35; b.group.add(post);
+        const px = x0 + (x1 - x0) * t, pz = z0 + (z1 - z0) * t;
+        if (i % 2 === 0) { // 墙垛
+          const pier = new THREE.Mesh(new THREE.BoxGeometry(0.62, 2.85, 0.62), repeatMat(m.plaster, 0.5, 1));
+          pier.position.set(px, 1.42, pz); pier.castShadow = true; b.group.add(pier);
+        }
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 1.25, 5), fenceMat);
+        post.position.set(px, 3.25, pz); post.rotation.z = 0.3; b.group.add(post);
       }
-      const wire = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.03, len), fenceMat);
-      wire.position.set((x0 + x1) / 2, 3.55, (z0 + z1) / 2);
-      wire.rotation.y = Math.atan2(x1 - x0, z1 - z0); b.group.add(wire);
+      for (const wy of [3.62, 3.85]) { // 两道刺丝
+        const wire = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.025, len), fenceMat);
+        wire.position.set((x0 + x1) / 2 + Math.cos(ry) * (wy - 3.6), wy, (z0 + z1) / 2 - Math.sin(ry) * (wy - 3.6));
+        wire.rotation.y = ry; b.group.add(wire);
+      }
       b.invisibleCollider(Math.min(x0, x1) - 0.25, Math.max(x0, x1) + 0.25,
-        Math.min(z0, z1) - 0.25, Math.max(z0, z1) + 0.25, 0, 3.4, 'wall');
+        Math.min(z0, z1) - 0.25, Math.max(z0, z1) + 0.25, 0, 3.9, 'wall');
     };
     perimeter(-30, 15, -30, 56); perimeter(30, 15, 30, 56);
     perimeter(-30, 56, -1.7, 56); perimeter(1.7, 56, 30, 56);
-    for (const [hx, hz, ry] of [[-10, 32, Math.PI / 2], [10, 40, -Math.PI / 2]] as const) {
+    // 篮球架：斜撑臂+亚克力篮板白框+篮筐网+底座护垫锈蚀
+    const boardTex = pgCanvas(512, (c, s) => {
+      c.fillStyle = 'rgba(168,178,182,0.92)'; c.fillRect(0, 0, s, s);
+      for (let i = 0; i < 900; i++) {
+        c.fillStyle = `rgba(${90 + prnd() * 60 | 0},${88 + prnd() * 50 | 0},80,0.25)`;
+        c.fillRect(prnd() * s, prnd() * s, 3, 3);
+      }
+      c.strokeStyle = 'rgba(226,230,224,0.85)'; c.lineWidth = 10;
+      c.strokeRect(14, 14, s - 28, s - 28);
+      c.strokeRect(s * 0.36, s * 0.52, s * 0.28, s * 0.34);
+      c.strokeStyle = 'rgba(40,40,42,0.55)'; c.lineWidth = 3; // 裂纹
+      c.beginPath(); c.moveTo(s * 0.7, 0); c.lineTo(s * 0.62, s * 0.4); c.lineTo(s * 0.78, s * 0.75); c.stroke();
+    });
+    boardTex.wrapS = boardTex.wrapT = THREE.ClampToEdgeWrapping;
+    for (const [hx, hz, ry] of [[-10, 35.5, Math.PI / 2], [10, 35.5, -Math.PI / 2]] as const) {
       const g = new THREE.Group(); g.position.set(hx, 0, hz); g.rotation.y = ry;
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 3.9, 8), rustMat);
-      pole.position.y = 1.95; pole.castShadow = true; g.add(pole);
-      const board = new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.05, 0.06),
-        new THREE.MeshStandardMaterial({ color: 0x8b9296, roughness: 0.9 }));
-      board.position.set(0, 3.45, 0.55); g.add(board);
-      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.23, 0.025, 6, 16), rustMat);
-      rim.rotation.x = Math.PI / 2; rim.position.set(0, 3.05, 0.85); g.add(rim);
+      const base = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.9, 1.9),
+        new THREE.MeshStandardMaterial({ color: 0x3c4650, roughness: 0.85 }));
+      base.position.set(0, 0.45, -0.7); base.castShadow = true; g.add(base);
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 3.9, 10), m.iron);
+      pole.position.set(0, 1.95, -0.55); pole.castShadow = true; g.add(pole);
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 1.5), m.iron);
+      arm.position.set(0, 3.72, 0.05); arm.rotation.x = 0.18; g.add(arm);
+      const brace = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 1.7, 6), m.iron);
+      brace.position.set(0, 3.15, -0.15); brace.rotation.x = 1.05; g.add(brace);
+      const board = new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.05, 0.05),
+        new THREE.MeshStandardMaterial({ map: boardTex, roughness: 0.42, metalness: 0.05, envMapIntensity: 0.9 }));
+      board.position.set(0, 3.45, 0.72); board.castShadow = true; g.add(board);
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.23, 0.022, 6, 20),
+        new THREE.MeshStandardMaterial({ color: 0x8a4a30, roughness: 0.6, metalness: 0.6 }));
+      rim.rotation.x = Math.PI / 2; rim.position.set(0, 3.05, 1.02); g.add(rim);
+      const netGeo = new THREE.CylinderGeometry(0.23, 0.15, 0.4, 12, 4, true);
+      const net = new THREE.Mesh(netGeo, new THREE.MeshBasicMaterial({
+        color: 0xb8b4a4, wireframe: true, transparent: true, opacity: 0.55,
+      }));
+      net.position.set(0, 2.84, 1.02); g.add(net);
       b.group.add(g);
-      b.invisibleCollider(hx - 0.35, hx + 0.35, hz - 0.35, hz + 0.35, 0, 3.9, 'wall');
+      b.invisibleCollider(hx - 0.55, hx + 0.55, hz - 0.55, hz + 0.55, 0, 3.9, 'wall');
     }
-    for (let i = 0; i < 3; i++) {
-      b.box(3.2 - i * 0.9, 0.55, 22, repeatMat(m.plaster, 1, 7), -27.6 + i * 0.45, 0.28 + i * 0.55, 36,
+    // 足球门（东西两端，门柱+横梁+球网，不挡中央铁门动线）
+    for (const [gx, ry] of [[-18.5, Math.PI / 2], [18.5, -Math.PI / 2]] as const) {
+      const g = new THREE.Group(); g.position.set(gx, 0, 35.5); g.rotation.y = ry;
+      const postMat = new THREE.MeshStandardMaterial({ color: 0x9aa0a2, roughness: 0.55, metalness: 0.6 });
+      for (const sx of [-2.5, 2.5]) {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 2.2, 8), postMat);
+        post.position.set(sx, 1.1, 0); post.castShadow = true; g.add(post);
+        const back = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 2.5, 6), m.iron);
+        back.position.set(sx, 1.0, -0.75); back.rotation.x = 0.72; g.add(back);
+      }
+      const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 5.1, 8), postMat);
+      bar.rotation.z = Math.PI / 2; bar.position.y = 2.2; g.add(bar);
+      const netTex2 = chainTex.clone(); netTex2.needsUpdate = true; netTex2.repeat.set(16, 7);
+      const netMat = new THREE.MeshStandardMaterial({
+        map: netTex2, transparent: true, alphaTest: 0.2, side: THREE.DoubleSide,
+        color: 0xa8a498, roughness: 0.9,
+      });
+      const backNet = new THREE.Mesh(new THREE.PlaneGeometry(5, 2.2), netMat);
+      backNet.position.set(0, 1.1, -1.45); backNet.rotation.x = 0.18; g.add(backNet);
+      const topNet = new THREE.Mesh(new THREE.PlaneGeometry(5, 1.5), netMat);
+      topNet.rotation.x = -Math.PI / 2 + 0.18; topNet.position.set(0, 2.12, -0.72); g.add(topNet);
+      b.group.add(g);
+      b.invisibleCollider(gx - 0.18, gx + 0.18, 33, 33.35, 0, 2.2, 'wall');
+      b.invisibleCollider(gx - 0.18, gx + 0.18, 37.65, 38, 0, 2.2, 'wall');
+    }
+    // 看台：五级水泥台阶+褪色座椅排+过道栏杆（西长东短）
+    const seatMats = [0x4a5a68, 0x6a4a44, 0x54604e].map((col) =>
+      new THREE.MeshStandardMaterial({ color: col, roughness: 0.9 }));
+    const bleachers = (side: -1 | 1, z0: number, z1: number) => {
+      const len = z1 - z0, cz = (z0 + z1) / 2;
+      for (let i = 0; i < 5; i++) {
+        const w = 4.6 - i * 0.82, x = side * (27.9 - i * 0.41), topY = 0.5 + i * 0.5;
+        b.box(w, topY, len, repeatMat(m.stone, 1.2, len / 3), x, topY / 2, cz,
+          { collide: true, shadow: true });
+        b.registerStandable(x, cz, w / 2, len / 2, 0, topY);
+        for (let sIdx = 0; sIdx < Math.floor(len / 0.62); sIdx++) {
+          if ((sIdx * 7 + i * 3) % 9 === 4) continue; // 缺失座椅
+          const seat = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.07, 0.5),
+            seatMats[(sIdx + i) % 3]);
+          seat.position.set(side * (26.15 + i * 0.82), topY + 0.24, z0 + 0.4 + sIdx * 0.62);
+          seat.castShadow = true; b.group.add(seat);
+          const backr = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.42, 0.5), seat.material);
+          backr.position.set(side * (26.36 + i * 0.82), topY + 0.46, z0 + 0.4 + sIdx * 0.62);
+          b.group.add(backr);
+        }
+      }
+      for (const az of [z0 + len * 0.33, z0 + len * 0.66]) { // 过道扶手
+        const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 5.2, 6), m.iron);
+        rail.position.set(side * 27.9, 1.85, az); rail.rotation.z = side * 1.08; b.group.add(rail);
+      }
+    };
+    bleachers(-1, 24, 48); bleachers(1, 28, 44);
+    // 升旗台（西北角）：三级台+石基座+旗杆+破损旗面
+    {
+      b.box(5.2, 0.35, 3.8, repeatMat(m.stone, 1.6, 0.5), -23.5, 0.17, 19.5, { collide: true, shadow: true });
+      b.box(4.2, 0.35, 3.0, repeatMat(m.stone, 1.3, 0.5), -23.5, 0.5, 19.5, { collide: true });
+      b.box(3.2, 0.35, 2.3, repeatMat(m.stone, 1, 0.5), -23.5, 0.85, 19.5, { collide: true });
+      b.registerStandable(-23.5, 19.5, 1.6, 1.15, 0, 1.03);
+      b.box(1.0, 1.1, 1.0, repeatMat(m.stone, 0.5, 0.5), -23.5, 1.55, 19.5, { collide: true, shadow: true });
+      b.cyl(0.035, 0.06, 11, rustMat, -23.5, 7.4, 19.5, { seg: 8 });
+      const flag = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 1.25, 10, 6),
+        new THREE.MeshStandardMaterial({ color: 0x6e2a28, roughness: 1, side: THREE.DoubleSide }));
+      const fp = flag.geometry.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < fp.count; i++) fp.setZ(i, Math.sin(fp.getX(i) * 2.6) * 0.14);
+      flag.geometry.computeVertexNormals();
+      flag.position.set(-22.5, 12.1, 19.5); b.group.add(flag);
+    }
+    // 树木花坛：混凝土树池+弯曲树干+暗色树冠；北沿花坛避开侧门
+    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x3e342a, roughness: 1 });
+    const leafMats = [0x2e3d2a, 0x36462e, 0x28382c].map((col) =>
+      new THREE.MeshStandardMaterial({ color: col, roughness: 1, flatShading: true }));
+    const tree = (tx: number, tz: number, scale: number) => {
+      const ring = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.25, 0.5, 14, 1, true),
+        repeatMat(m.stone, 3, 0.4));
+      ring.position.set(tx, 0.25, tz); ring.castShadow = true; b.group.add(ring);
+      const soil = new THREE.Mesh(new THREE.CircleGeometry(1.12, 14),
+        new THREE.MeshStandardMaterial({ color: 0x2c2620, roughness: 1 }));
+      soil.rotation.x = -Math.PI / 2; soil.position.set(tx, 0.46, tz); b.group.add(soil);
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.3, 3.4, 8), trunkMat);
+      trunk.position.set(tx, 2.1, tz); trunk.rotation.z = (prnd() - 0.5) * 0.14;
+      trunk.castShadow = true; b.group.add(trunk);
+      for (let i = 0; i < 4; i++) {
+        const branch = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.1, 2.1, 6), trunkMat);
+        const a = i * 1.7 + prnd();
+        branch.position.set(tx + Math.cos(a) * 0.8, 4.1 + prnd() * 0.7, tz + Math.sin(a) * 0.8);
+        branch.rotation.set(Math.sin(a) * 0.85, 0, Math.cos(a) * 0.85);
+        b.group.add(branch);
+      }
+      for (let i = 0; i < 6; i++) {
+        const blob = new THREE.Mesh(new THREE.IcosahedronGeometry((1.25 + prnd() * 0.85) * scale, 1),
+          leafMats[i % 3]);
+        blob.position.set(tx + (prnd() - 0.5) * 2.6 * scale, 4.9 + prnd() * 1.7, tz + (prnd() - 0.5) * 2.6 * scale);
+        blob.scale.y = 0.78; blob.castShadow = true; b.group.add(blob);
+      }
+      b.invisibleCollider(tx - 0.4, tx + 0.4, tz - 0.4, tz + 0.4, 0, 3.6, 'wall');
+    };
+    tree(-27.5, 52.5, 1.1); tree(27.5, 19.5, 1); tree(27.5, 50.5, 1.15);
+    tree(-14, 52.8, 0.9); tree(14, 52.8, 0.95); tree(24.5, 17.8, 0.85);
+    for (const [fx0, fx1] of [[-18, -6], [6, 18]] as const) { // 北沿花坛（避侧门±21.5与中央）
+      const fw = fx1 - fx0;
+      b.box(fw, 0.55, 1.1, repeatMat(m.stone, fw / 3, 0.4), (fx0 + fx1) / 2, 0.27, 16.6,
         { collide: true, shadow: true });
-      b.registerStandable(-27.6 + i * 0.45, 36, (3.2 - i * 0.9) / 2, 11, 0, 0.55 + i * 0.55);
+      b.box(fw - 0.25, 0.12, 0.9, new THREE.MeshStandardMaterial({ color: 0x2c2620, roughness: 1 }),
+        (fx0 + fx1) / 2, 0.58, 16.6);
+      for (let i = 0; i < fw / 1.15; i++) {
+        const shrub = new THREE.Mesh(new THREE.IcosahedronGeometry(0.42 + prnd() * 0.3, 1), leafMats[i % 3]);
+        shrub.position.set(fx0 + 0.7 + i * 1.15, 0.92, 16.6 + (prnd() - 0.5) * 0.3);
+        shrub.scale.y = 0.75; shrub.castShadow = true; b.group.add(shrub);
+      }
     }
-    // 操场残灯杆（冷白应急光，终局能看清绕桩路线）
-    for (const [lx, lz] of [[-18, 24], [18, 24], [-18, 44], [18, 44], [0, 50]] as const) {
-      b.cyl(0.05, 0.07, 4.6, rustMat, lx, 2.3, lz, { seg: 6, collide: true });
-      b.tubeCeiling(lx, 4.65, lz, 0);
+    // 路灯：弯臂+灯头冷白光（终局绕桩照明）+灯杆底座
+    for (const [lx, lz] of [[-20, 22], [20, 22], [-20, 49], [20, 49], [-6, 52], [6, 52]] as const) {
+      b.cyl(0.16, 0.22, 0.7, repeatMat(m.stone, 0.6, 0.4), lx, 0.35, lz, { seg: 8, collide: true });
+      b.cyl(0.05, 0.075, 5.6, m.iron, lx, 3.1, lz, { seg: 8, collide: true });
+      const dirx = lx > 0 ? -1 : 1;
+      const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.7, 6), m.iron);
+      arm.position.set(lx + dirx * 0.75, 5.95, lz); arm.rotation.z = Math.PI / 2 - 0.22 * dirx;
+      b.group.add(arm);
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.14, 0.34),
+        new THREE.MeshStandardMaterial({
+          color: 0x2c3438, roughness: 0.5, metalness: 0.6,
+          emissive: 0xcfe2f2, emissiveIntensity: 1.6,
+        }));
+      head.position.set(lx + dirx * 1.45, 6.08, lz); b.group.add(head);
+      b.tubeCeiling(lx + dirx * 1.45, 5.95, lz, 0);
     }
+    // 落叶堆/杂物：纸箱、旧轮胎、倒伏标杆（绕桩掩体，避中央动线）
+    const leafMat = new THREE.MeshStandardMaterial({ color: 0x5a4a2c, roughness: 1 });
+    for (const [lx, lz] of [[-16, 30], [13, 44], [-9, 20], [22, 34], [-22, 42]] as const) {
+      const pile = new THREE.Mesh(new THREE.ConeGeometry(1.1 + prnd() * 0.5, 0.42, 12), leafMat);
+      pile.position.set(lx, 0.2, lz); pile.scale.z = 0.75; pile.castShadow = true; b.group.add(pile);
+    }
+    for (const [tx, tz, ry] of [[-15, 46, 0.4], [17, 27, -0.3]] as const) {
+      for (let i = 0; i < 3; i++) {
+        const tire = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.13, 8, 18),
+          new THREE.MeshStandardMaterial({ color: 0x1e2022, roughness: 0.95 }));
+        tire.rotation.x = Math.PI / 2; tire.rotation.z = ry + i * 0.2;
+        tire.position.set(tx + (prnd() - 0.5) * 0.15, 0.15 + i * 0.27, tz);
+        tire.castShadow = true; b.group.add(tire);
+      }
+      b.invisibleCollider(tx - 0.5, tx + 0.5, tz - 0.5, tz + 0.5, 0, 0.95, 'wall');
+    }
+    b.box(1.1, 0.8, 1.1, repeatMat(m.darkWood, 1, 1), 15.5, 0.4, 45.5, { collide: true, shadow: true });
+    b.box(0.85, 0.65, 0.85, repeatMat(m.darkWood, 1, 1), 15.4, 1.12, 45.6, { collide: true, shadow: true });
     for (const sx of [-1, 1]) {
       b.box(0.7, 3.8, 0.7, m.stone, sx * 2.05, 1.9, 56, { collide: true, shadow: true });
     }

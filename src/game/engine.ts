@@ -278,6 +278,11 @@ export class Game {
   /** 帧率上限（30/60/90/120，默认 120）：rAF 跟随高刷屏，低于刷新率时按上限节流 */
   fpsCap = 120;
   private lastFrameT = 0;
+  /** 真实渲染帧率（短窗口500ms，卡顿立刻掉数；非界面rAF计数） */
+  fpsReal = 0;
+  frameMsReal = 0;
+  private fpsStamps: number[] = [];
+  private lastRenderT = 0;
   setQualityMode(mode: 'low' | 'mid' | 'high' | 'max') {
     this.qualityMode = mode;
     this.qualityStage = mode === 'max' ? 0 : mode === 'high' ? (this.isNativeApp ? 1 : 0) : mode === 'mid' ? 2 : 4;
@@ -318,6 +323,7 @@ export class Game {
   private player = new THREE.Vector3(0, 0, 13.6);
   private yaw = 0; // 朝北（-z）
   private stableFloor = 1; // 楼层滞后判定，HUD/小地图共用不乱跳
+  currentFloorIdx = 1; // 每帧更新的楼层快照，HUD与小地图同源
   private pitch = 0;
   private keysDown = new Set<string>(); // 存 e.code（归一后）
   private keybinds: Keybinds = loadKeybinds();
@@ -566,6 +572,13 @@ export class Game {
       new THREE.MeshBasicMaterial({ color: 0xff8a30, transparent: true, opacity: 0.09, depthWrite: false }));
     glow.position.y = 0.04; this.candleRig.add(glow);
     this.candleRig.visible = false;
+    this.candleRig.traverse((o) => { // 前景手持物不穿栏杆/墙面
+      const mesh = o as THREE.Mesh;
+      if (mesh.isMesh) {
+        mesh.renderOrder = 999;
+        (mesh.material as THREE.Material).depthTest = false;
+      }
+    });
     this.scene.add(this.candleRig);
     // 体积光锥：加色混合锥体，shader 按视角/轴向衰减边缘（丁达尔近似，非真体积散射）
     this.volMat = new THREE.ShaderMaterial({
@@ -2170,13 +2183,14 @@ export class Game {
     const raw = this.player.y / this.floorH;
     while (this.stableFloor < this.floorCount - 1 && raw > this.stableFloor + 0.5 + 0.09) this.stableFloor++;
     while (this.stableFloor > 0 && raw < this.stableFloor - 0.5 - 0.09) this.stableFloor--;
-    return clamp(this.stableFloor, 0, this.floorCount - 1);
+    this.currentFloorIdx = clamp(this.stableFloor, 0, this.floorCount - 1);
+    return this.currentFloorIdx;
   }
   getMinimapData(): MinimapData {
     const floorOf = (y: number) => clamp(Math.round(y / this.floorH), 0, this.floorCount - 1);
     return {
       mapId: this.mapId,
-      player: { x: this.player.x, z: this.player.z, yaw: this.yaw, floor: this.playerFloorIdx() },
+      player: { x: this.player.x, z: this.player.z, yaw: this.yaw, floor: this.currentFloorIdx },
       rooms: this.castle.rooms,
       keys: this.castle.keys.map((k) => ({ x: k.pos.x, z: k.pos.z, floor: k.floor, taken: k.taken })), // 仅设置里输密码开启「地图显示钥匙」时才绘制
       wardrobes: this.castle.wardrobes.map((w) => ({ x: w.pos.x, z: w.pos.z, floor: w.floor })),
@@ -2344,6 +2358,44 @@ export class Game {
     this.applyRoomDoorState(id, open);
     if (this.netRole !== 'solo') this.cb.onNetRoomDoor?.(id, open);
   }
+  /** 点一下门开关（Ma 12-27：不要交互开门）：射线打门扇/把手/挂锁，
+   *  关着时门框附近也算；距离≤3.4m、同层、隔墙不算。锁门走原规则不绕过。 */
+  tapDoor(ndcX: number, ndcY: number): boolean {
+    if (this.phase !== 'playing' || this.readingNote || this.selfDowned || this.hiddenIn) return false;
+    const origin = this.camera.position.clone();
+    const dir = new THREE.Vector3(ndcX, ndcY, 0.5).unproject(this.camera).sub(origin).normalize();
+    const ray = new THREE.Raycaster(origin, dir, 0, 3.4);
+    let bestId = -1; let bestD = Infinity;
+    for (const door of this.castle.roomDoors) {
+      const dy = door.floor * this.floorH;
+      if (Math.abs(dy - this.player.y) > 2.2) continue;
+      if (Math.hypot(door.x - this.player.x, door.z - this.player.z) > 3.8) continue;
+      const hits = ray.intersectObject(door.pivot, true);
+      let d = hits.length ? hits[0].distance : Infinity;
+      if (!hits.length && !this.roomDoorOpen(door.id)) {
+        // 关着的门：门框/把手附近容错——射线与门洞平面交点在框内即算
+        const n = new THREE.Vector3(door.nx, 0, door.nz);
+        const denom = dir.dot(n);
+        if (Math.abs(denom) > 0.15) {
+          const t = (new THREE.Vector3(door.x, dy, door.z).sub(origin)).dot(n) / denom;
+          if (t > 0 && t < 3.4) {
+            const hit = origin.clone().addScaledVector(dir, t);
+            const tx = -door.nz, tz = door.nx;
+            const along = (hit.x - door.x) * tx + (hit.z - door.z) * tz;
+            if (Math.abs(along) < door.width / 2 + 0.32 && hit.y > dy - 0.1 && hit.y < dy + (door.leafH ?? 2.2) + 0.35) d = t;
+          }
+        }
+      }
+      if (d < bestD) { bestD = d; bestId = door.id; }
+    }
+    if (bestId < 0) return false;
+    const door = this.castle.roomDoors[bestId];
+    // 隔墙点门不算（门洞本身忽略，其余墙体挡）
+    if (!hasLineOfSight(this.castle.colliders, this.player.x, this.player.y, this.player.z,
+      door.x, door.floor * this.floorH, door.z, { ignoreRoomDoors: true })) return false;
+    this.toggleRoomDoor(bestId);
+    return true;
+  }
   private updateRoomDoorAnim(dt: number) {
     for (const door of this.castle.roomDoors) {
       const st = this.roomDoorState.get(door.id);
@@ -2386,10 +2438,7 @@ export class Game {
     // 柜门开关：交互键开/关柜搜索；点按柜体才是躲藏，两者不冲突。
     // 柜内钥匙已露出时交互优先拾取（target=key），其余情况近柜先开关柜。
     const ward = this.currentInteractable(true);
-    const doorPriority = target?.kind === 'roomdoor' && !this.roomDoorOpen(target.id)
-      && target.d < (ward?.d ?? 99) + 0.6; // 关着的门挡路时先开门，别被旁边衣柜抢交互
-    // currentInteractable 已取最近者：target 是 puzzle 点（501锁具等）时不被门抢
-    if (!doorPriority && ward && ward.kind === 'wardrobe' && (!target || target.kind === 'door' || ward.d <= target.d + 0.25)) {
+    if (ward && ward.kind === 'wardrobe' && (!target || target.kind === 'door' || ward.d <= target.d + 0.25)) {
       if (this.castle.wardrobes[ward.id]?.kind === 'bed') { this.toggleHide(); return; }
       const wardOpen = this.wardrobeState.get(ward.id)?.open;
       const keyInWard = this.castle.keys.find((k) => k.inWardrobe === ward.id && !k.taken);
@@ -2413,7 +2462,6 @@ export class Game {
       }
       return;
     }
-    if (target.kind === 'roomdoor') { this.toggleRoomDoor(target.id); return; }
     if (target.kind === 'switch') {
       if (this.switchUnlocked) this.showMessage('侧门已经解锁了——看方向指示去最近的侧门');
       else if (this.keysCollected < 7) this.showMessage(`合闸需要至少 7 ${this.theme.itemUnit}${this.theme.itemName}（现在 ${this.keysCollected}）`);
@@ -4188,8 +4236,8 @@ export class Game {
     return this.nearestGhost().pos.distanceTo(this.player);
   }
 
-  private currentInteractable(includeWardrobe: boolean): { kind: 'key' | 'note' | 'wardrobe' | 'door' | 'roomdoor' | 'switch' | 'sideexit' | 'puzzle'; id: number; d: number } | null {
-    type Kind = 'key' | 'note' | 'wardrobe' | 'door' | 'roomdoor' | 'switch' | 'sideexit' | 'puzzle';
+  private currentInteractable(includeWardrobe: boolean): { kind: 'key' | 'note' | 'wardrobe' | 'door' | 'switch' | 'sideexit' | 'puzzle'; id: number; d: number } | null {
+    type Kind = 'key' | 'note' | 'wardrobe' | 'door' | 'switch' | 'sideexit' | 'puzzle';
     let best: { kind: Kind; id: number; d: number } | null = null;
     const consider = (kind: Kind, id: number, pos: THREE.Vector3, range: number) =>
       considerXYZ(kind, id, pos.x, pos.y, pos.z, range);
@@ -4218,9 +4266,7 @@ export class Game {
       }
     }
     for (const n of this.castle.notes) if (!n.taken) consider('note', n.id, n.pos, 1.9);
-    for (const door of this.castle.roomDoors) {
-      considerXYZ('roomdoor', door.id, door.x, door.floor * this.floorH, door.z, 2.05);
-    }
+    // 普通门改点一下门开关（tapDoor），不再占用交互按钮/提示
     // 解谜点（501锁具/402撬门等贴门点）优先于房门本身
     const questPts = this.mapId === 'school' ? null : this.questPoints();
     const puzzleCount = this.mapId === 'school'
@@ -4235,7 +4281,7 @@ export class Game {
       const pz = this.mapId === 'school' ? this.castle.puzzle!.points[i].pos.z : questPts![i].z;
       const d = Math.hypot(px - this.player.x, pz - this.player.z);
       if (d < 2.3 && Math.abs(py - this.player.y) < 2.2
-        && best?.kind === 'roomdoor' && d < best.d + 0.5) {
+        && (!best || d < best.d + 0.5)) {
         best = { kind: 'puzzle', id: i, d };
       }
     }
@@ -4289,9 +4335,7 @@ export class Game {
       this.promptAction = '';
       return;
     }
-    const doorPriority = other?.kind === 'roomdoor' && !this.roomDoorOpen(other.id)
-      && other.d < (ward?.d ?? 99) + 0.6;
-    if (!doorPriority && ward && ward.kind === 'wardrobe' && (!other || other.kind === 'door' || ward.d <= other.d + 0.25)) {
+    if (ward && ward.kind === 'wardrobe' && (!other || other.kind === 'door' || ward.d <= other.d + 0.25)) {
       if (this.castle.wardrobes[ward.id]?.kind === 'bed') {
         this.promptAction = 'interact';
         this.prompt = '点按床底/暗角躲藏';
@@ -4321,10 +4365,7 @@ export class Game {
     }
     else if (t.kind === 'key') this.prompt = `拾取${th.itemName}（${this.keysCollected}/${CASTLE.totalKeys}）`;
     else if (t.kind === 'note') this.prompt = `阅读${th.noteName}`;
-    else if (t.kind === 'roomdoor') {
-      this.prompt = this.doorLocked(t.id) ? this.doorLockReason(t.id)
-        : this.roomDoorOpen(t.id) ? '交互关门（挡视线和声音）' : '交互开门';
-    } else if (t.kind === 'switch') {
+    else if (t.kind === 'switch') {
       const sp = (this.castle.switchPoints ?? []).find((e) => e.id === t.id);
       this.prompt = this.switchUnlocked
         ? '侧门已解锁——看方向指示去最近的侧门'
@@ -4371,7 +4412,7 @@ export class Game {
     this.cb.onHud({
       mapId: this.mapId,
       keys: this.keysCollected,
-      floor: this.playerFloorIdx() + 1,
+      floor: this.currentFloorIdx + 1,
       prompt: this.prompt,
       promptAction: this.promptAction,
       danger: this.danger,
@@ -6223,10 +6264,10 @@ export class Game {
         + Math.sin(t * 5.1) * 0.04 - (moving ? 0.07 : 0);
       this.candleLight.intensity = useCandle ? 15 * flick : 0;
       this.candleLight.position.copy(this.camera.position)
-        .addScaledVector(right, 0.3).addScaledVector(fwd, 0.55);
-      this.candleLight.position.y -= 0.24 + swayY * 0.4;
+        .addScaledVector(right, 0.38).addScaledVector(fwd, 0.48);
+      this.candleLight.position.y -= 0.38 + swayY * 0.4;
       this.candleRig.visible = useCandle;
-      this.candleRig.scale.setScalar(0.58);
+      this.candleRig.scale.setScalar(0.5);
       this.candleRig.position.copy(this.candleLight.position);
       this.candleRig.position.y -= 0.03;
       this.candleRig.rotation.z = Math.sin(t * 7.3) * 0.045 + (moving ? Math.sin(this.bobPhase) * 0.05 : 0);
@@ -6308,6 +6349,19 @@ export class Game {
       const now = performance.now();
       if (this.lastFrameT && now - this.lastFrameT < 1000 / this.fpsCap - 1) return;
       this.lastFrameT = now;
+    }
+    { // 真实帧计数：只数真正渲染的帧（节流跳过的帧不算），250ms短窗口
+      const nowMs = performance.now();
+      if (this.lastRenderT) {
+        const ms = nowMs - this.lastRenderT;
+        this.frameMsReal = Math.min(999, ms); // 最近一帧真实帧时，卡顿立刻反映不平滑
+      }
+      this.lastRenderT = nowMs;
+      this.fpsStamps.push(nowMs);
+      while (this.fpsStamps.length && nowMs - this.fpsStamps[0] > 500) this.fpsStamps.shift();
+      const span = this.fpsStamps.length > 1 ? nowMs - this.fpsStamps[0] : 0;
+      this.fpsReal = span > 0 ? Math.round((this.fpsStamps.length - 1) * 1000 / span)
+        : this.frameMsReal > 0 ? Math.max(1, Math.round(1000 / this.frameMsReal)) : 0; // 重卡时按帧时倒数，不显示--
     }
     const rawDt = this.clock.getDelta();
     const dt = Math.min(0.05, rawDt);
@@ -6422,6 +6476,9 @@ export class Game {
         this.messageTimer -= dt;
         if (this.messageTimer <= 0) this.message = '';
       }
+      const prevFloor = this.currentFloorIdx;
+      this.playerFloorIdx();
+      if (this.currentFloorIdx !== prevFloor) this.pushHud(); // 换层立刻同步HUD与小地图
       this.hudTimer -= dt;
       if (this.hudTimer <= 0) {
         this.hudTimer = 0.1;

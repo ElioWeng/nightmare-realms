@@ -119,7 +119,8 @@ export default function App() {
   const [showFps, setShowFps] = useState<boolean>(() => {
     try { return localStorage.getItem('nightmare-fps-off') !== '1'; } catch { return true; }
   });
-  const [fps, setFps] = useState(60); // 初值60,开局不闪0FPS
+  const [fps, setFps] = useState(0); // 真实渲染帧率，未测到显示--不造假60
+  const [frameMs, setFrameMs] = useState(0);
   const toggleFps = useCallback(() => {
     setShowFps((prev) => {
       const next = !prev;
@@ -132,20 +133,14 @@ export default function App() {
   }, []);
   useEffect(() => {
     if (!showFps) return;
-    let raf = 0;
-    let frames = 0;
-    let winStart = performance.now();
-    const tick = (now: number) => {
-      frames++;
-      const elapsed = now - winStart;
-      if (elapsed >= 500) { // 帧计数法:真实帧率,不会卡在0
-        setFps(Math.max(1, Math.round(frames * 1000 / elapsed)));
-        frames = 0; winStart = now;
-      }
-      raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
+    // 读引擎真实渲染帧计数（250ms短窗口）：卡顿立刻掉数；
+    // 旧版数界面自身rAF，游戏卡死也显示60（Ma真机指出）
+    const id = window.setInterval(() => {
+      const g = gameRef.current;
+      setFps(g ? g.fpsReal : 0);
+      setFrameMs(g ? Math.round(g.frameMsReal) : 0);
+    }, 200);
+    return () => window.clearInterval(id);
   }, [showFps]);
   // 画质档位低/中/高/最高 + 帧率上限30/60/90/120，即时生效保存。
   // 软件版默认高（自适应防 WKWebView 内存闪退）+120；最高档保留但带内存保护自动降档。
@@ -1423,7 +1418,7 @@ export default function App() {
         && performance.now() - tapStart.t < 500) {
         const ndcX = (ev.clientX / window.innerWidth) * 2 - 1;
         const ndcY = -(ev.clientY / window.innerHeight) * 2 + 1;
-        gameRef.current?.tapWardrobe(ndcX, ndcY);
+        if (!gameRef.current?.tapDoor(ndcX, ndcY)) gameRef.current?.tapWardrobe(ndcX, ndcY);
       }
       clearLook();
     };
@@ -1593,7 +1588,7 @@ export default function App() {
           className="glass-soft pointer-events-none absolute left-3 z-30 whitespace-nowrap rounded-full px-2.5 py-1 font-sans text-[11px] font-bold tabular-nums text-white/75"
           style={{ top: inGame ? 'calc(env(safe-area-inset-top) + 56px)' : 'calc(env(safe-area-inset-top) + 12px)' }}
         >
-          <span className={fps >= 50 ? 'text-emerald-300' : fps >= 30 ? 'text-amber-300' : 'text-red-300'}>{fps}</span> FPS
+          <span className={fps >= 50 ? 'text-emerald-300' : fps >= 30 ? 'text-amber-300' : 'text-red-300'}>{fps > 0 ? fps : '--'}</span> FPS{frameMs > 0 ? <span className="text-white/50"> · {frameMs}ms</span> : null}
         </div>
       )}
 
@@ -1930,7 +1925,7 @@ export default function App() {
       {/* 电脑端点击画面重新锁定鼠标 */}
       {!isTouch && phase === 'playing' && (
         <div className="absolute inset-0 z-[5]" onClick={() => {
-          if (document.pointerLockElement) gameRef.current?.tapWardrobe(0, 0);
+          if (document.pointerLockElement) { if (!gameRef.current?.tapDoor(0, 0)) gameRef.current?.tapWardrobe(0, 0); }
           else lockPointer();
         }} />
       )}
@@ -2747,7 +2742,7 @@ export default function App() {
               <span className="text-left">
                 <span className="block text-[15px] tracking-wider text-white/85">帧率显示</span>
                 <span className="mt-0.5 block text-[11px] leading-4 text-white/45">
-                  左上角显示实时 FPS（主页和游戏内），默认开
+                  左上角显示游戏真实渲染 FPS+帧时间（卡顿立刻掉数），默认开
                 </span>
               </span>
               <button
@@ -2792,6 +2787,9 @@ export default function App() {
                 ))}
               </div>
               <span className="mt-3 block text-left text-[15px] tracking-wider text-white/85">帧率上限</span>
+              <span className="mt-0.5 block text-left text-[11px] leading-4 text-white/45">
+                120=不节流，实际帧率受屏幕刷新率和浏览器限制（iPhone Safari 多为 60Hz，高刷屏也常被浏览器封在 60）
+              </span>
               <div className="mt-2 grid grid-cols-4 gap-2" role="radiogroup" aria-label="帧率上限">
                 {[30, 60, 90, 120].map((cap) => (
                   <button

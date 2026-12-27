@@ -40,6 +40,7 @@ export interface HudState {
   danger: number; // 0..1 怪物接近程度（晕影/心跳强度）
   hidden: boolean;
   flashlight: boolean;
+  candle: boolean; // 旧宅手持红蜡烛模式
   monsterState: MonsterState;
   message: string;
   elapsed: number;
@@ -310,6 +311,7 @@ export class Game {
   // 玩家
   private player = new THREE.Vector3(0, 0, 13.6);
   private yaw = 0; // 朝北（-z）
+  private stableFloor = 1; // 楼层滞后判定，HUD/小地图共用不乱跳
   private pitch = 0;
   private keysDown = new Set<string>(); // 存 e.code（归一后）
   private keybinds: Keybinds = loadKeybinds();
@@ -384,6 +386,10 @@ export class Game {
   private puzzle: PuzzleFlags = emptyPuzzle();
   private codes: PuzzleCodes = puzzleCodes(1);
   private uvOn = false;
+  candleMode = false; // 旧宅手持红蜡烛(小光圈火焰闪烁),与手电切换
+  private candleLight: THREE.PointLight | null = null;
+  private candleRig: THREE.Group | null = null;
+  private candleFlame: THREE.Mesh | null = null;
   private puzzlePad: '' | 'fuse' | 'safe' | 'chem' | 'lock501' | 'gate' = '';
   private switchProgress = 0;
   private switchUnlocked = false;
@@ -531,6 +537,25 @@ export class Game {
     this.scene.add(this.flashlight);
     this.scene.add(this.flashTarget);
     this.flashlight.target = this.flashTarget;
+    // 手持红蜡烛:小光圈暖光+前景蜡烛火焰(旧宅默认,仿 SHE MUST LIVE)
+    this.candleLight = new THREE.PointLight(0xff9a3c, 0, 7.5, 2.0);
+    this.scene.add(this.candleLight);
+    this.candleRig = new THREE.Group();
+    const wax = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.034, 0.16, 12),
+      new THREE.MeshStandardMaterial({ color: 0x8a161c, roughness: 0.45, emissive: 0x30040a }));
+    wax.position.y = -0.08; this.candleRig.add(wax);
+    const dish = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.05, 0.015, 16),
+      new THREE.MeshStandardMaterial({ color: 0x4a3a28, metalness: 0.7, roughness: 0.5 }));
+    dish.position.y = -0.165; this.candleRig.add(dish);
+    this.candleFlame = new THREE.Mesh(new THREE.SphereGeometry(0.02, 10, 12),
+      new THREE.MeshBasicMaterial({ color: 0xffc46b, transparent: true, opacity: 0.95 }));
+    this.candleFlame.scale.set(0.75, 1.9, 0.75); this.candleFlame.position.y = 0.035;
+    this.candleRig.add(this.candleFlame);
+    const glow = new THREE.Mesh(new THREE.SphereGeometry(0.05, 12, 12),
+      new THREE.MeshBasicMaterial({ color: 0xff8a30, transparent: true, opacity: 0.09, depthWrite: false }));
+    glow.position.y = 0.04; this.candleRig.add(glow);
+    this.candleRig.visible = false;
+    this.scene.add(this.candleRig);
 
     // 灯光池：全场只点亮最近 6 盏（古堡烛光 / 医院日光灯），控制光源数量
     for (let i = 0; i < 6; i++) {
@@ -816,6 +841,7 @@ export class Game {
       if (!this.reviveTargetNear()) this.interact();
     }
     else if (code === this.keybinds.crouch) this.toggleCrouch();
+    else if (code === 'KeyF') this.toggleCandle();
   };
   private onKeyUp = (e: KeyboardEvent) => {
     const code = normalizeCode(e.code);
@@ -2026,11 +2052,18 @@ export class Game {
   }
 
   /** 小地图快照：玩家/房间/钥匙/躲藏柜/正门/队友/最近女鬼距离 */
+  /** 楼层滞后：越过半层±0.35m才换层，楼梯上标签不乱跳 */
+  private playerFloorIdx(): number {
+    const raw = this.player.y / this.floorH;
+    while (this.stableFloor < this.floorCount - 1 && raw > this.stableFloor + 0.5 + 0.09) this.stableFloor++;
+    while (this.stableFloor > 0 && raw < this.stableFloor - 0.5 - 0.09) this.stableFloor--;
+    return clamp(this.stableFloor, 0, this.floorCount - 1);
+  }
   getMinimapData(): MinimapData {
     const floorOf = (y: number) => clamp(Math.round(y / this.floorH), 0, this.floorCount - 1);
     return {
       mapId: this.mapId,
-      player: { x: this.player.x, z: this.player.z, yaw: this.yaw, floor: floorOf(this.player.y) },
+      player: { x: this.player.x, z: this.player.z, yaw: this.yaw, floor: this.playerFloorIdx() },
       rooms: this.castle.rooms,
       keys: this.castle.keys.map((k) => ({ x: k.pos.x, z: k.pos.z, floor: k.floor, taken: k.taken })), // 仅设置里输密码开启「地图显示钥匙」时才绘制
       wardrobes: this.castle.wardrobes.map((w) => ({ x: w.pos.x, z: w.pos.z, floor: w.floor })),
@@ -2697,6 +2730,11 @@ export class Game {
         this.houseFigure.position.set(fx, fy, fz);
         this.houseFigure.visible = q.illusion === 'figure';
       }
+      if (this.castle.houseAnomaly) {
+        this.castle.houseAnomaly.visible = q.stage >= 2; // 02:00空间异变
+        const sc = q.stage >= 4 ? 1.35 : 1; // 04:00血污扩散
+        this.castle.houseAnomaly.scale.set(sc, 1, sc);
+      }
       this.allGhosts.forEach((g, i) => {
         g.rig.group.visible = i < this.ghosts.length && this.ghostActive();
       });
@@ -2991,8 +3029,9 @@ export class Game {
         q.stageT += dt;
         if (q.stageT >= 45) {
           q.stageT = 0; q.stage++;
-          this.showMessage(q.stage >= 6 ? '06:00——天亮了！完成驱魔后冲前院铁门' : `座钟敲过——现在是 ${['00:00','01:00','02:00','03:00','04:00','05:00','06:00'][q.stage]}，她更近了`);
-          this.audio.houseAlarmHit(); this.audio.houseKnock(true, this.panTo(new THREE.Vector3(0, 4, -6.25)), this.player.distanceTo(new THREE.Vector3(0, 4, -6.25)));
+          this.showMessage(q.stage >= 6 ? '06:00——天亮了' : `${['00:00','01:00','02:00','03:00','04:00','05:00','06:00'][q.stage]}`);
+          this.applyQuestVisuals();
+          this.audio.houseAlarmHit(); this.audio.houseKnock(true, this.panTo(new THREE.Vector3(0, 4, -6.25)), this.player.distanceTo(new THREE.Vector3(0, 4, -6.25)), new THREE.Vector3(0, 5.1, -6.4), true);
           if (this.netRole === 'host') this.cb.onPuzzleSync?.();
           this.pushHud();
         }
@@ -3003,8 +3042,8 @@ export class Game {
           q.events++;
           const kind = ['knock', 'figure', 'lamp', 'window'][q.events % 4];
           q.illusion = kind;
-          if (kind === 'knock') { this.audio.houseKnock(false, this.panTo(new THREE.Vector3(0, 4, -6.25)), this.player.distanceTo(new THREE.Vector3(0, 4, -6.25))); this.showMessage('笃、笃、笃——玄关大门外有人敲门（真假难辨）'); }
-          else if (kind === 'figure') { this.audio.houseWhisper(this.panTo(new THREE.Vector3(0, 4, -5.6)), 5); this.audio.houseFootsteps(this.panTo(new THREE.Vector3(0, 4, -5.6)), 7, false); this.showMessage('那边站着一个人影……别眨眼（去书房监控辨真假）'); }
+          if (kind === 'knock') { this.audio.houseKnock(false, this.panTo(new THREE.Vector3(0, 4, -6.25)), this.player.distanceTo(new THREE.Vector3(0, 4, -6.25)), new THREE.Vector3(0, 5.1, -6.4), true); this.showMessage('笃、笃、笃——玄关大门外有人敲门（真假难辨）'); }
+          else if (kind === 'figure') { this.audio.houseWhisper(this.panTo(new THREE.Vector3(0, 4, -5.6)), 5, new THREE.Vector3(0, 5.6, -5.6)); this.audio.houseFootsteps(this.panTo(new THREE.Vector3(0, 4, -5.6)), 7, false, new THREE.Vector3(0, 4.1, -5.6)); this.showMessage('那边站着一个人影……别眨眼（去书房监控辨真假）'); }
           else if (kind === 'window') {
             const wid = q.events % 3;
             if (!q.windows.includes(wid)) q.windows.push(wid);
@@ -3028,7 +3067,7 @@ export class Game {
             }
           }
         } else this.houseCampT = Math.max(0, this.houseCampT - dt * 2);
-        if (q.sanity <= 0) { q.sanity = 35; this.audio.houseWhisper(0, 2); this.audio.houseAlarmHit(); this.showMessage('理智崩溃——她贴着耳边笑了一声，理智恢复少许'); for (const g of this.ghosts) { g.alert = 1; g.lastKnown.copy(this.player); if (g.state === 'patrol') this.setMonsterState(g, 'alert'); this.pathTo(g, this.player.clone()); } }
+        if (q.sanity <= 0) { q.sanity = 35; this.audio.houseWhisper(0, 2, this.earPos(Math.random() < 0.5 ? -1 : 1)); this.audio.houseAlarmHit(); this.showMessage('理智崩溃——她贴着耳边笑了一声，理智恢复少许'); for (const g of this.ghosts) { g.alert = 1; g.lastKnown.copy(this.player); if (g.state === 'patrol') this.setMonsterState(g, 'alert'); this.pathTo(g, this.player.clone()); } }
       }
       if (!q.exorcised && q.fuse && anyHoldNear(-5.2, 4, -4.9, 2.6)) {
         this.questHoldT += dt;
@@ -3197,6 +3236,12 @@ export class Game {
     if (!f.power) this.ghostWasActive = false;
   }
 
+  toggleCandle() {
+    if (this.mapId !== 'house') return;
+    this.candleMode = !this.candleMode;
+    this.showMessage(this.candleMode ? '举起红蜡烛——光圈小，别让它灭' : '切回手电');
+    this.pushHud();
+  }
   toggleUv() {
     if (this.mapId !== 'school' || !this.puzzle.uv) return;
     this.uvOn = !this.uvOn;
@@ -3914,6 +3959,7 @@ export class Game {
     this.houseEventT = 18;
     this.questHoldT = 0;
     this.uvOn = false;
+    this.candleMode = this.mapId === 'house';
     this.puzzlePad = '';
     this.codes = puzzleCodes(ghostSpawnSeed);
     this.drawUvDigits();
@@ -4212,12 +4258,13 @@ export class Game {
     this.cb.onHud({
       mapId: this.mapId,
       keys: this.keysCollected,
-      floor: clamp(Math.round(this.player.y / this.floorH) + 1, 1, this.floorCount),
+      floor: this.playerFloorIdx() + 1,
       prompt: this.prompt,
       promptAction: this.promptAction,
       danger: this.danger,
       hidden: !!this.hiddenIn,
       flashlight: true, // 手电常亮
+      candle: this.candleMode,
       monsterState: this.worstGhostState(),
       message: this.message,
       elapsed: this.elapsed,
@@ -5182,6 +5229,13 @@ export class Game {
     return false;
   }
 
+  /** 耳边声源：玩家左右耳外0.35m，HRTF左右差明显 */
+  private earPos(side: number): THREE.Vector3 {
+    return new THREE.Vector3(
+      this.player.x + Math.cos(this.yaw) * 0.35 * side,
+      this.player.y + 1.62,
+      this.player.z - Math.sin(this.yaw) * 0.35 * side);
+  }
   private panTo(pos: THREE.Vector3): number {
     const dx = pos.x - this.player.x;
     const dz = pos.z - this.player.z;
@@ -6049,7 +6103,25 @@ export class Game {
       .addScaledVector(fwd, 11)
       .addScaledVector(right, swayX * 6);
     this.flashTarget.position.y += swayY * 5 - 0.35;
-    this.flashlight.intensity = 135; // decay=2 物理衰减校准（亮一档）
+    const useCandle = this.mapId === 'house' && this.candleMode && !this.hiddenIn;
+    this.flashlight.intensity = useCandle ? 0 : 135;
+    if (this.candleLight && this.candleRig) {
+      const flick = 0.82 + Math.sin(t * 11.3) * 0.08 + Math.sin(t * 23.7 + 1.7) * 0.06
+        + Math.sin(t * 5.1) * 0.04 - (moving ? 0.07 : 0);
+      this.candleLight.intensity = useCandle ? 15 * flick : 0;
+      this.candleLight.position.copy(this.camera.position)
+        .addScaledVector(right, 0.3).addScaledVector(fwd, 0.55);
+      this.candleLight.position.y -= 0.24 + swayY * 0.4;
+      this.candleRig.visible = useCandle;
+      this.candleRig.scale.setScalar(0.58);
+      this.candleRig.position.copy(this.candleLight.position);
+      this.candleRig.position.y -= 0.03;
+      this.candleRig.rotation.z = Math.sin(t * 7.3) * 0.045 + (moving ? Math.sin(this.bobPhase) * 0.05 : 0);
+      if (this.candleFlame) {
+        this.candleFlame.scale.set(0.75 * flick, 1.9 * (0.9 + flick * 0.18), 0.75 * flick);
+        this.candleFlame.rotation.z = Math.sin(t * 13.1) * 0.16;
+      }
+    }
   }
 
   /** 闪电（古堡+学校）：双闪烁包络驱动天空光/月光/窗户玻璃自发光，闪后 0.5~2 秒雷声 */
@@ -6184,9 +6256,11 @@ export class Game {
           dist, this.panTo(near.pos), near.state === 'chase', near.speedNow > 0.1, dt,
           this.pressure, this.keysCollected, stare, occluded, !!this.hiddenIn,
         );
+        this.audio.setListener(this.player, this.yaw, this.pitch);
         if (this.mapId === 'house') this.audio.houseUpdate(
           this.houseQ.stage, this.houseQ.sanity, !!this.hiddenIn,
-          this.alarmT > 0 || this.houseQ.exorcised, dt, dist, this.panTo(near.pos));
+          this.alarmT > 0 || this.houseQ.exorcised, dt, dist, this.panTo(near.pos),
+          { player: this.player, yaw: this.yaw, ghost: near.pos, ghostOccluded: occluded });
         // 单只女鬼时此叠加循环自然无对象（保留兼容多鬼结构）
         this.extraSobTimer -= dt;
         if (this.extraSobTimer <= 0) {

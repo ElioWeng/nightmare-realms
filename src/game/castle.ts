@@ -106,6 +106,7 @@ export interface CastleData {
   fxGroup?: THREE.Group; // 重画质效果组（湿反光条/体积光/暖窗光）：低/中档整组关保帧率
   rain?: THREE.Points; // 学校室外雨丝（engine 下落动画+画质分档减量）
   houseWindows?: { id: number; sash: THREE.Group; baseY: number }[]; // 旧宅可开关窗扇
+  houseAnomaly?: THREE.Group; // 旧宅阶段空间异变组
 }
 
 /** 学校解谜交互点（engine 状态机按 id 推进） */

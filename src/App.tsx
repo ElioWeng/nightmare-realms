@@ -20,7 +20,7 @@ import type { MinimapData } from './game/engine';
 const initialHud: HudState = {
   mapId: 'castle',
   keys: 0, floor: 1, prompt: '', promptAction: '', danger: 0, hidden: false,
-  flashlight: true, monsterState: 'patrol', message: '', elapsed: 0,
+  flashlight: true, candle: false, monsterState: 'patrol', message: '', elapsed: 0,
   pressure: 0, noteTitle: '', noteText: '', notesFound: 0, floorKeysFound: 0, floorKeysTotal: 0, noise: 0,
   crouched: false,
   downedSelf: false, spectateLabel: '', nearestMateDist: -1,
@@ -1988,6 +1988,14 @@ export default function App() {
         </div>
       )}
 
+      {phase === 'playing' && mapId === 'house' && (
+        <button aria-label="切换蜡烛手电" data-candle-btn="1"
+          className={`glass-soft absolute bottom-[24%] left-3 z-30 flex h-14 w-14 flex-col items-center justify-center rounded-full text-[11px] active:scale-95 sm:bottom-[18%] ${hud.candle ? 'text-amber-200 ring-2 ring-amber-400/80' : 'text-white/85'}`}
+          onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); gameRef.current?.toggleCandle(); }}>
+          <span className="font-sans text-base font-black leading-none">{hud.candle ? '烛' : '电'}</span>
+          {hud.candle ? '蜡烛' : '手电'}
+        </button>
+      )}
       {/* 线索本界面：只收录已发现线索，无任务箭头/穿墙高亮；打开时游戏不暂停 */}
       {phase === 'playing' && hud.puzzle && journalOpen && (
         <div className="absolute inset-0 z-40 flex items-center justify-center bg-black/45 p-5" data-journal="1"

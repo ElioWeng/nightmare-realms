@@ -34,6 +34,9 @@ export class HorrorAudio {
   private houseTimer = 6;
   houseCounts: Record<string, number> = {};
   houseState = { stage: 0, sanity: 100, hidden: false, alarm: false, roomTone: 0 };
+  // 真3D:听者位置/朝向 + 最近声源参数(验证用)
+  listenerPos = { x: 0, y: 0, z: 0 };
+  spatialDebug: Record<string, unknown> = {};
 
   /** 切换地图音效集（古堡风声/铁链 ↔ 医院荧光嗡鸣/瓷砖脚步） */
   setTheme(mapId: MapId) {
@@ -753,21 +756,58 @@ export class HorrorAudio {
     this.houseCounts[key] = (this.houseCounts[key] ?? 0) + 1;
     return true;
   }
-  /** 近场3D:距离衰减+声像+隔墙低通,送指定总线 */
-  private houseSpatial(pan: number, dist: number, bus: GainNode | null): GainNode | null {
+  /** 听者跟随镜头:位置+朝向(yaw/pitch),HRTF据此算左右/前后/上下 */
+  setListener(pos: { x: number; y: number; z: number }, yaw: number, pitch: number) {
+    this.listenerPos = { x: pos.x, y: pos.y + 1.62, z: pos.z };
+    if (!this.ctx) return;
+    const L = this.ctx.listener, t = this.ctx.currentTime;
+    const fx = -Math.sin(yaw) * Math.cos(pitch), fy = Math.sin(pitch), fz = -Math.cos(yaw) * Math.cos(pitch);
+    if (L.positionX) {
+      L.positionX.setTargetAtTime(this.listenerPos.x, t, 0.03);
+      L.positionY.setTargetAtTime(this.listenerPos.y, t, 0.03);
+      L.positionZ.setTargetAtTime(this.listenerPos.z, t, 0.03);
+      L.forwardX.setTargetAtTime(fx, t, 0.03);
+      L.forwardY.setTargetAtTime(fy, t, 0.03);
+      L.forwardZ.setTargetAtTime(fz, t, 0.03);
+      L.upX.setTargetAtTime(0, t, 0.03); L.upY.setTargetAtTime(1, t, 0.03); L.upZ.setTargetAtTime(0, t, 0.03);
+    } else if ((L as unknown as { setPosition?: unknown }).setPosition) {
+      (L as unknown as { setPosition: (x: number, y: number, z: number) => void })
+        .setPosition(this.listenerPos.x, this.listenerPos.y, this.listenerPos.z);
+      (L as unknown as { setOrientation: (...a: number[]) => void }).setOrientation(fx, fy, fz, 0, 1, 0);
+    }
+  }
+  /** 真3D:PannerNode HRTF + inverse距离衰减 + 隔墙/躲藏低通闷化 */
+  private houseSpatial(pan: number, dist: number, bus: GainNode | null,
+    pos?: { x: number; y: number; z: number }, occluded = false): GainNode | null {
     if (!this.ctx || !this.master) return null;
-    const g = this.ctx.createGain();
-    g.gain.value = 1 / (1 + Math.pow(Math.max(0, dist) / 5.5, 1.6));
+    const src = pos ?? {
+      x: this.listenerPos.x + pan * Math.max(1, dist),
+      y: this.listenerPos.y, z: this.listenerPos.z - Math.max(1, dist) * 0.6,
+    };
     const lp = this.ctx.createBiquadFilter(); lp.type = 'lowpass';
-    lp.frequency.value = this.houseState.hidden ? 650 : Math.max(700, 9000 - dist * 650);
-    const p = this.ctx.createStereoPanner(); p.pan.value = Math.max(-1, Math.min(1, pan));
-    g.connect(lp).connect(p).connect(bus ?? this.master);
-    return g;
+    lp.frequency.value = this.houseState.hidden ? 520 : occluded ? 620 : Math.max(900, 11000 - dist * 700);
+    const p = this.ctx.createPanner();
+    p.panningModel = 'HRTF'; p.distanceModel = 'inverse';
+    p.refDistance = 1.1; p.maxDistance = 60; p.rolloffFactor = 1.35;
+    p.coneInnerAngle = 360; p.coneOuterAngle = 360;
+    if (p.positionX) {
+      p.positionX.value = src.x; p.positionY.value = src.y; p.positionZ.value = src.z;
+    } else p.setPosition(src.x, src.y, src.z);
+    lp.connect(p).connect(bus ?? this.master);
+    this.spatialDebug = {
+      panningModel: p.panningModel, distanceModel: p.distanceModel,
+      refDistance: p.refDistance, rolloffFactor: p.rolloffFactor, maxDistance: p.maxDistance,
+      source: { ...src }, listener: { ...this.listenerPos },
+      dist: Math.hypot(src.x - this.listenerPos.x, src.y - this.listenerPos.y, src.z - this.listenerPos.z),
+      occluded, lowpassHz: lp.frequency.value,
+    };
+    return lp;
   }
   private houseNoise(dur: number, type: BiquadFilterType, freq: number, gain: number,
-    pan: number, dist: number, bus: GainNode | null, delay = 0, q = 0.9) {
+    pan: number, dist: number, bus: GainNode | null, delay = 0, q = 0.9,
+    pos?: { x: number; y: number; z: number }, occluded = false) {
     if (!this.ctx || !this.noiseBuf) return;
-    const out = this.houseSpatial(pan, dist, bus); if (!out) return;
+    const out = this.houseSpatial(pan, dist, bus, pos, occluded); if (!out) return;
     const t = this.ctx.currentTime + delay;
     const src = this.ctx.createBufferSource(); src.buffer = this.noiseBuf;
     src.playbackRate.value = 0.85 + Math.random() * 0.3;
@@ -779,9 +819,10 @@ export class HorrorAudio {
     src.start(t, Math.random() * 1.2); src.stop(t + dur + 0.05);
   }
   private houseTone(f0: number, f1: number, dur: number, gain: number,
-    pan: number, dist: number, bus: GainNode | null, delay = 0) {
+    pan: number, dist: number, bus: GainNode | null, delay = 0,
+    pos?: { x: number; y: number; z: number }, occluded = false) {
     if (!this.ctx) return;
-    const out = this.houseSpatial(pan, dist, bus); if (!out) return;
+    const out = this.houseSpatial(pan, dist, bus, pos, occluded); if (!out) return;
     const t = this.ctx.currentTime + delay;
     const o = this.ctx.createOscillator(); o.type = 'sine';
     o.frequency.setValueAtTime(f0, t);
@@ -792,32 +833,35 @@ export class HorrorAudio {
     o.connect(g).connect(out); o.start(t); o.stop(t + dur + 0.05);
   }
   /** 敲门:真=实木重击,假=空心偏高;冷却防轰炸 */
-  houseKnock(real: boolean, pan = 0, dist = 6) {
+  houseKnock(real: boolean, pan = 0, dist = 6, pos?: { x: number; y: number; z: number }, occluded = false) {
     if (!this.houseReady(real ? 'knock_real' : 'knock_fake', 6)) return;
     for (let i = 0; i < 3; i++) {
-      this.houseTone(real ? 118 : 168, real ? 62 : 96, 0.22, real ? 0.5 : 0.34, pan, dist, this.busEnv, i * 0.42);
-      this.houseNoise(0.09, 'lowpass', real ? 520 : 900, 0.22, pan, dist, this.busEnv, i * 0.42);
+      this.houseTone(real ? 118 : 168, real ? 62 : 96, 0.22, real ? 0.5 : 0.34, pan, dist, this.busEnv, i * 0.42, pos, occluded);
+      this.houseNoise(0.09, 'lowpass', real ? 520 : 900, 0.22, pan, dist, this.busEnv, i * 0.42, 0.9, pos, occluded);
     }
   }
-  houseFootsteps(pan = 0, dist = 8, real = false) {
+  houseFootsteps(pan = 0, dist = 8, real = false, pos?: { x: number; y: number; z: number }, occluded = false) {
     if (!this.houseReady('footsteps', 5)) return;
     const n = real ? 5 : 4;
     for (let i = 0; i < n; i++) {
-      this.houseNoise(0.11, 'lowpass', 420, 0.2, pan * (1 - i / n * 0.4), Math.max(1.5, dist - i * 0.7), this.busEnv, i * 0.48);
-      this.houseNoise(0.06, 'bandpass', 1500, 0.05, pan, dist, this.busEnv, i * 0.48 + 0.03, 2);
+      const k = pos ? i / n * 0.45 : 0; // 脚步声源沿走廊真实靠近
+      const sp = pos ? { x: pos.x + (this.listenerPos.x - pos.x) * k, y: pos.y, z: pos.z + (this.listenerPos.z - pos.z) * k } : undefined;
+      this.houseNoise(0.11, 'lowpass', 420, 0.2, pan * (1 - i / n * 0.4), Math.max(1.5, dist - i * 0.7), this.busEnv, i * 0.48, 0.9, sp, occluded);
+      this.houseNoise(0.06, 'bandpass', 1500, 0.05, pan, dist, this.busEnv, i * 0.48 + 0.03, 2, sp, occluded);
     }
   }
-  houseWhisper(pan = 0, dist = 5) {
+  houseWhisper(pan = 0, dist = 5, pos?: { x: number; y: number; z: number }) {
     if (!this.houseReady('whisper', 7)) return;
-    if (!this.playVoice('whisper', dist, pan, false, this.houseState.hidden)) {
+    // 旧宅低语走合成+HRTF贴耳定位,不走立体声采样(方向糊)
+    {
       for (let i = 0; i < 3; i++)
-        this.houseNoise(0.5, 'bandpass', 1400 + Math.random() * 900, 0.06, pan, dist, this.busEnv, i * 0.38, 3.5);
+        this.houseNoise(0.5, 'bandpass', 1400 + Math.random() * 900, 0.06, pan, dist, this.busEnv, i * 0.38, 3.5, pos);
     }
   }
-  houseCreak(pan = 0, dist = 7) { // 木质微响/管线
+  houseCreak(pan = 0, dist = 7, pos?: { x: number; y: number; z: number }) { // 木质微响/管线
     if (!this.houseReady('creak', 4)) return;
-    this.houseTone(180 + Math.random() * 160, 90, 0.5, 0.05, pan, dist, this.busEnv);
-    this.houseNoise(0.35, 'bandpass', 700, 0.035, pan, dist, this.busEnv, 0.05, 4);
+    this.houseTone(180 + Math.random() * 160, 90, 0.5, 0.05, pan, dist, this.busEnv, 0, pos, true);
+    this.houseNoise(0.35, 'bandpass', 700, 0.035, pan, dist, this.busEnv, 0.05, 4, pos, true);
   }
   /** 突袭/撤离重击警报 */
   houseAlarmHit() {
@@ -826,9 +870,27 @@ export class HorrorAudio {
     this.houseNoise(0.7, 'lowpass', 900, 0.4, 0, 1, this.busAlarm);
     this.houseTone(1240, 620, 0.5, 0.12, 0, 2, this.busAlarm, 0.02);
   }
+  houseDrip(pos?: { x: number; y: number; z: number }) { // 水滴:高频正弦下滑+回声
+    if (!this.houseReady('drip', 5)) return;
+    this.houseTone(1450, 620, 0.16, 0.07, 0, 4, this.busEnv, 0, pos, true);
+    this.houseTone(1450, 620, 0.14, 0.03, 0, 4, this.busEnv, 0.34, pos, true);
+  }
+  houseCandleCrackle() { // 蜡烛噼啪:耳边极近短噪声
+    if (!this.houseReady('crackle', 2.5)) return;
+    const ear = { x: this.listenerPos.x + 0.24, y: this.listenerPos.y - 0.24, z: this.listenerPos.z - 0.3 };
+    for (let i = 0; i < 3; i++)
+      this.houseNoise(0.03, 'highpass', 2600, 0.035, 0.6, 0.4, this.busEnv, i * 0.13 + Math.random() * 0.05, 0.9, ear);
+  }
+  houseReverseWhisper(pos?: { x: number; y: number; z: number }) { // 反向耳语:带通上扫+倒放感包络
+    if (!this.houseReady('revwhisper', 11)) return;
+    for (let i = 0; i < 4; i++)
+      this.houseNoise(0.42, 'bandpass', 700 + i * 520, 0.05, 0, 1.2, this.busEnv, i * 0.3, 4.5, pos);
+  }
   houseUi() { this.houseTone(880, 880, 0.08, 0.06, 0, 0.5, this.busUi); }
   /** 旧宅每帧:底噪/雨夜/阶段递增骚扰/低理智幻觉,冷却防轰炸;躲藏高频衰减 */
-  houseUpdate(stage: number, sanity: number, hidden: boolean, alarm: boolean, dt: number, ghostDist = 99, ghostPan = 0) {
+  houseUpdate(stage: number, sanity: number, hidden: boolean, alarm: boolean, dt: number, ghostDist = 99, ghostPan = 0,
+    ctx3d?: { player: { x: number; y: number; z: number }; yaw: number;
+      ghost: { x: number; y: number; z: number }; ghostOccluded: boolean }) {
     this.houseState = { stage, sanity, hidden, alarm, roomTone: this.houseState.roomTone };
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
@@ -844,16 +906,29 @@ export class HorrorAudio {
     this.houseTimer = base + Math.random() * 8;
     const roll = Math.random();
     const pan = (Math.random() - 0.5) * 1.6;
-    if (alarm && roll < 0.3) this.houseFootsteps(ghostPan, Math.max(3, ghostDist), true);
-    else if (roll < 0.28) this.houseCreak(pan, 5 + Math.random() * 6);
-    else if (roll < 0.48) this.houseFootsteps(pan, 7 + Math.random() * 5, false);
-    else if (roll < 0.66) this.houseWhisper(pan, 4 + Math.random() * 4);
-    else if (roll < 0.82) this.houseKnock(false, pan, 6 + Math.random() * 4);
-    else this.houseCreak(-pan, 8);
+    const py = ctx3d?.player.y ?? 4;
+    // 真实声源点:玄关大门/2F走廊/书房墙/耳边左右
+    const doorPos = { x: 0, y: 5.1, z: -6.4 };
+    const corridor = { x: (Math.random() - 0.5) * 10, y: py + 0.1, z: py > 6 ? -0.85 : 2.4 };
+    const ear = ctx3d ? {
+      x: ctx3d.player.x + Math.cos(ctx3d.yaw) * 0.35 * (Math.random() < 0.5 ? -1 : 1),
+      y: py + 1.62,
+      z: ctx3d.player.z - Math.sin(ctx3d.yaw) * 0.35 * (Math.random() < 0.5 ? -1 : 1),
+    } : undefined;
+    if (alarm && roll < 0.3)
+      this.houseFootsteps(ghostPan, Math.max(3, ghostDist), true, ctx3d?.ghost, ctx3d?.ghostOccluded);
+    else if (roll < 0.2) this.houseCreak(pan, 5 + Math.random() * 6, { x: -7.6, y: py + 1.4, z: 3 });
+    else if (roll < 0.28) this.houseDrip({ x: 6.9, y: py + 0.6, z: 5.6 });
+    else if (roll < 0.48) this.houseFootsteps(pan, 7 + Math.random() * 5, false, corridor, true);
+    else if (roll < 0.66) this.houseWhisper(pan, 0.4, ear); // 贴耳低语左右分明
+    else if (roll < 0.82) this.houseKnock(false, pan, 6 + Math.random() * 4, doorPos, true);
+    else if (roll < 0.92) this.houseReverseWhisper(ear);
+    else this.houseCreak(-pan, 8, { x: 6.9, y: 1.2, z: 0.9 });
+    this.houseCandleCrackle();
   }
   getHouseAudioState() {
     return { ...this.houseState, muted: this.houseMuted, counts: { ...this.houseCounts },
-      slots: { ...HOUSE_AUDIO_SLOTS }, rain: this.rainLevel };
+      slots: { ...HOUSE_AUDIO_SLOTS }, rain: this.rainLevel, spatial: this.spatialDebug, listener: this.listenerPos };
   }
 
   /** 闪电后雷声：低频轰隆 + 初裂，躲柜/暂停闷响 */

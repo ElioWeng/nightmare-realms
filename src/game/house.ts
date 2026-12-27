@@ -15,14 +15,16 @@ const F = 4; // 楼层节距（系统层高）；室内净高靠吊顶面板 B1 
 // 2F楼梯 x[1.9,3.4]宽1.5 z[-6.25北高 -> -0.25南低]；B1窄楼梯宽1.3 z[4.95,6.25] x[1.8西低 -> 7.8东高]
 export function houseGroundCandidates(x: number, z: number, standables: { cx: number; cz: number; hw: number; hd: number; cos: number; sin: number; topY: number }[], includeFurniture = true): number[] {
   let out = [0, F, F * 2];
-  if (x > 1.7 && x < 3.6 && z > -6.45 && z < -0.05) {
-    // 楼梯井内去掉 2F 楼板候选，否则下行永远吸附在上层
+  if (x >= 1.82 && x <= 3.48 && z >= -6.25 && z <= -0.25) {
+    // 梯井内只给坡面/踏面候选：绝不给 1F/2F 楼板，否则掉进梯井沟/吸附穿层
     const u = Math.min(1, Math.max(0, (-0.25 - z) / 6));
-    out = [0, F, F + u * F];
+    const idx = Math.min(19, Math.floor(u * 20));
+    out = [F + u * F, F + (idx + 1) * 0.2];
   }
-  if (x > 1.6 && x < 8 && z > 4.75 && z < 6.45) {
+  if (x >= 1.8 && x <= 7.8 && z >= 4.92 && z <= 6.28) {
     const u = Math.min(1, Math.max(0, (x - 1.8) / 6));
-    out = [0, u * F];
+    const idx = Math.min(19, Math.floor(u * 20));
+    out = [u * F, (idx + 1) * 0.2];
   }
   if (includeFurniture) {
     for (const st of standables) {
@@ -240,7 +242,7 @@ export function buildHouse(b: Builder): CastleData {
   b.box(1.6, 2.0, 0.5, m.books, 7.65, F + 1.0, -5.2, { collide: true, blocksSight: true, ry: Math.PI / 2 });
   lamp(5.7, F + 2.55, -2.6, true);
   b.box(1.0, 1.95, 0.85, m.iron, 7.4, F + 0.98, 1.95, { collide: true, blocksSight: true, shadow: true }); // 冰箱
-  b.box(2.6, 0.92, 0.85, m.iron, 6.2, F + 0.46, 4.45, { collide: true, shadow: true }); // 灶台橱柜
+  b.box(1.8, 0.92, 0.85, m.iron, 5.55, F + 0.46, 4.45, { collide: true, shadow: true }); // 灶台橱柜(东侧留B1梯出口道)
   b.box(0.7, 0.06, 0.6, m.iron, 5.5, F + 0.95, 4.45);
   b.box(1.9, 1.85, 0.5, m.darkWood, 4.35, F + 0.93, 3.6, { collide: true, blocksSight: true, shadow: true, ry: Math.PI / 2 }); // 杂物货架
   b.box(1.15, 0.78, 0.65, m.darkWood, 6.2, F + 0.39, 3.35, { collide: true, shadow: true }); // 蜡烛符咒盒台
@@ -331,14 +333,54 @@ export function buildHouse(b: Builder): CastleData {
     { name: '浴室', floor: 2, x0: 2.5, x1: 8, z0: 0.05, z1: 6.25 },
   );
 
-  // 楼梯台阶：2F楼梯宽1.5（南低北高）+ B1单向窄楼梯宽1.3（东高西低）
-  for (let i = 0; i < 16; i++) {
-    const u = i / 15;
-    b.box(1.5, 0.14, 0.44, m.darkWood, 2.65, F + u * F + 0.02, -0.45 - u * 5.6, { shadow: true });
-    b.box(0.44, 0.14, 1.3, m.stone, 7.55 - u * 5.55, F - u * F + 0.02, 5.6, { shadow: true });
+  // 实心楼梯：20级 riser0.2 tread0.3，踏面+踢面+梯身一体不悬空；两侧墙/栏杆碰撞防掉梯井
+  for (let i = 0; i < 20; i++) {
+    const top2 = F + (i + 1) * 0.2, zc = -0.25 - (i + 0.5) * 0.3;
+    b.box(1.5, top2 - F, 0.32, m.darkWood, 2.65, (F + top2) / 2, zc, { shadow: true }); // 2F梯实心梯身
+    b.box(1.54, 0.045, 0.34, m.floor, 2.65, top2 - 0.022, zc); // 踏面磨损层
+    const topB = (i + 1) * 0.2, xc = 1.8 + (i + 0.5) * 0.3;
+    b.box(0.32, topB, 1.3, m.stone, xc, topB / 2, 5.6, { shadow: true }); // B1梯实心梯身
+    b.box(0.34, 0.045, 1.34, m.floor, xc, topB - 0.022, 5.6);
+    // 两侧栏杆墙分段（随坡高+0.95，碰撞挡人/镜头不穿梯井）
+    if (i < 17) for (const sx of [1.86, 3.44]) // 顶部3级留侧出口上2F楼板
+      b.box(0.09, 0.95, 0.32, m.plaster, sx, top2 + 0.475, zc, { collide: true, blocksSight: false, shadow: true });
+    b.box(0.32, 0.95, 0.09, m.plaster, xc, topB + 0.475, 6.26, { collide: true, blocksSight: false, shadow: true });
+    if (i < 15) b.box(0.32, 0.95, 0.09, m.plaster, xc, topB + 0.475, 4.94, { collide: true, blocksSight: false, shadow: true }); // 顶部北侧出口
   }
-  b.box(0.07, 0.07, 6.4, m.darkWood, 1.95, F + 2.7, -3.25); // 扶手
-  b.box(6.2, 0.07, 0.07, m.iron, 4.8, F + 0.4, 4.98);
+  // 斜扶手（跟坡度）+ 立柱
+  const rail2 = b.box(0.08, 0.08, 7.3, m.darkWood, 1.86, F + 2.95, -3.25, { shadow: true });
+  rail2.rotation.x = Math.atan2(F, 6);
+  const rail2b = b.box(0.08, 0.08, 7.3, m.darkWood, 3.44, F + 2.95, -3.25, { shadow: true });
+  rail2b.rotation.x = Math.atan2(F, 6);
+  b.invisibleCollider(1.75, 3.55, -6.5, -6.15, F * 2 - 0.6, F * 2 + 3); // 梯顶北墙防穿
+  b.invisibleCollider(7.75, 8.1, 4.85, 6.35, F - 0.6, F + 3); // B1梯顶东墙防穿
+  // 红色锚点(全图只作锚点):红蜡烛簇/红布帘/血手印墙
+  const redMat = new THREE.MeshStandardMaterial({ color: 0x7a1418, roughness: 0.55, emissive: 0x2a0204 });
+  for (const [cx, cy, cz] of [[-5.85, F + 1.0, -4.55], [-4.55, F + 1.0, -5.25], [-3.85, F * 2 + 1.05, -2.35]] as const) {
+    b.box(0.09, 0.26, 0.09, redMat, cx, cy + 0.13, cz, { shadow: true });
+    b.candle(cx, cy + 0.3, cz, false);
+  }
+  b.box(0.75, 1.9, 0.06, redMat, 3.62, F + 1.45, -1.0, { shadow: true }); // 餐厅门红布帘
+  // 阶段空间异变组(02:00后显形:血污/倒椅/歪画,04:00加深由引擎缩放)
+  const anomaly = new THREE.Group(); anomaly.visible = false;
+  const bloodMat = new THREE.MeshStandardMaterial({ color: 0x3d0508, roughness: 0.25, metalness: 0.1 });
+  for (const [bx, by, bz, bs] of [[-4.6, F + 0.035, -2.4, 1.6], [0.4, F + 0.035, 1.8, 1.2],
+    [-5.2, F * 2 + 0.035, -3.1, 1.4], [4.8, 0.035, 2.6, 1.5]] as const) {
+    const pool = new THREE.Mesh(new THREE.CircleGeometry(bs, 20), bloodMat);
+    pool.rotation.x = -Math.PI / 2; pool.position.set(bx, by, bz); pool.scale.y = 0.62;
+    anomaly.add(pool);
+  }
+  const fallen = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.08, 1.05), m.darkWood);
+  fallen.position.set(-3.4, F + 0.12, 0.6); fallen.rotation.set(0.2, 0.7, 1.35); anomaly.add(fallen);
+  const portrait = new THREE.Mesh(new THREE.BoxGeometry(0.85, 1.15, 0.06), m.books);
+  portrait.position.set(1.62, F + 1.85, -4.9); portrait.rotation.z = 0.24; anomaly.add(portrait);
+  const hand = new THREE.Mesh(new THREE.CircleGeometry(0.22, 12), bloodMat);
+  hand.position.set(-1.58, F + 1.55, -3.44); anomaly.add(hand);
+  b.group.add(anomaly);
+  const railB = b.box(7.3, 0.08, 0.08, m.iron, 4.8, 2.95, 4.94, { shadow: true });
+  railB.rotation.z = Math.atan2(F, 6);
+  const railBb = b.box(7.3, 0.08, 0.08, m.iron, 4.8, 2.95, 6.26, { shadow: true });
+  railBb.rotation.z = Math.atan2(F, 6);
 
   // ================= 前院 12×15 + 铁门 5.5×3.2 =================
   b.box(12, 0.1, 15, m.stone, 0, F - 0.02, -13.75);
@@ -428,6 +470,6 @@ export function buildHouse(b: Builder): CastleData {
     keys: [], keySpots: [], notes: [], wardrobes, roomDoors,
     doorPos: new THREE.Vector3(0, F, -20.8), doorChains: new THREE.Group(),
     waypoints, ghostSpawns, rooms, doorways, auditMeshes: [],
-    standables: b.standables, edges, dust, houseWindows,
+    standables: b.standables, edges, dust, houseWindows, houseAnomaly: anomaly,
   };
 }

@@ -1610,7 +1610,7 @@ export function buildSchool(b: Builder): CastleData {
     const lock = new THREE.Group();
     lock.name = 'doorLock';
     lock.userData.noCull = true; // visible 由锁状态驱动，剔除系统不许碰
-    const w = d.width - 0.06;
+    const w = d.leafW ?? d.width - 0.06;
     lock.position.set(w - 0.14, 0.9, 0); // 把手正下方（把手 local x=w-0.14,y=1.05）
     const haspMat = new THREE.MeshStandardMaterial({ color: 0x3c4145, metalness: 0.7, roughness: 0.55 });
     const bodyMat = new THREE.MeshStandardMaterial({ color: 0x6e5c34, metalness: 0.75, roughness: 0.5 });

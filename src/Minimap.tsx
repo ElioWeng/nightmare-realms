@@ -26,6 +26,7 @@ interface DrawOpts {
   showGhosts?: boolean; // 地图显示女鬼（密码开启，默认关）
 }
 
+const floorLabel = (mapId: MapId, f: number) => mapId === 'house' ? (['B1', '1F', '2F'][f] ?? `${f}F`) : `${f + 1}F`;
 function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, data: MinimapData, opts: DrawOpts) {
   const { viewFloor, full, mapId, now, showKeys, showGhosts } = opts;
   const hospital = mapId === 'hospital';
@@ -247,7 +248,7 @@ function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, data: Mini
       ctx.font = `bold ${full ? 12 : 9}px sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'bottom';
-      ctx.fillText(same ? `急 · ${m.name.slice(0, 4)}` : `急 · ${m.floor + 1}F`, mx, my - (full ? 16 : 12));
+      ctx.fillText(same ? `急 · ${m.name.slice(0, 4)}` : `急 · ${floorLabel(mapId, m.floor)}`, mx, my - (full ? 16 : 12));
       continue;
     }
     const alpha = same ? 1 : 0.45;
@@ -294,7 +295,7 @@ function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, data: Mini
       ctx.font = `bold ${full ? 11 : 8}px sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'bottom';
-      ctx.fillText(`${m.floor + 1}F`, mx, my - (full ? 10 : 8));
+      ctx.fillText(floorLabel(mapId, m.floor), mx, my - (full ? 10 : 8));
     } else if (full) {
       ctx.fillStyle = 'rgba(255,255,255,0.85)';
       ctx.font = '11px sans-serif';
@@ -372,7 +373,7 @@ function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, data: Mini
         ctx.font = `bold ${full ? 11 : 8}px sans-serif`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'bottom';
-        ctx.fillText(`${gh.floor + 1}F`, gx, gy - (full ? 12 : 9));
+        ctx.fillText(floorLabel(mapId, gh.floor), gx, gy - (full ? 12 : 9));
       } else if (full) {
         ctx.fillStyle = 'rgba(255,170,160,0.95)';
         ctx.font = 'bold 11px sans-serif';
@@ -414,7 +415,7 @@ function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, data: Mini
     ctx.font = 'bold 12px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(`你在 ${data.player.floor + 1}F`, px, py);
+    ctx.fillText(`你在 ${floorLabel(mapId, data.player.floor)}`, px, py);
   }
 
   // 外墙边框
@@ -425,7 +426,7 @@ function drawMap(ctx: CanvasRenderingContext2D, w: number, h: number, data: Mini
   // 楼层标 + 北向
   ctx.font = `bold ${full ? 16 : 12}px sans-serif`;
   ctx.textBaseline = 'top';
-  for (const [txt, tx, align] of [[`${viewFloor + 1}F`, pad + 2, 'left'], ['北↑', w - pad - 2, 'right']] as const) {
+  for (const [txt, tx, align] of [[floorLabel(mapId, viewFloor), pad + 2, 'left'], ['北↑', w - pad - 2, 'right']] as const) {
     const tw = ctx.measureText(txt).width;
     const bx = align === 'left' ? tx - 3 : tx - tw - 3;
     ctx.fillStyle = 'rgba(0,0,0,0.66)';
@@ -718,7 +719,7 @@ export function FullMap({ getData, mapId, itemName, hideName, inMp, onClose, sho
                     : 'bg-white/5 text-white/55 ring-1 ring-white/15'
                 }`}
               >
-                {f + 1}F{f === playerFloor ? ' ·你' : ''}
+                {floorLabel(mapId, f)}{f === playerFloor ? ' ·你' : ''}
               </button>
             ))}
           </div>

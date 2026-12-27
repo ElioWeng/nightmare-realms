@@ -119,7 +119,7 @@ export default function App() {
   const [showFps, setShowFps] = useState<boolean>(() => {
     try { return localStorage.getItem('nightmare-fps-off') !== '1'; } catch { return true; }
   });
-  const [fps, setFps] = useState(0);
+  const [fps, setFps] = useState(60); // 初值60,开局不闪0FPS
   const toggleFps = useCallback(() => {
     setShowFps((prev) => {
       const next = !prev;
@@ -133,16 +133,14 @@ export default function App() {
   useEffect(() => {
     if (!showFps) return;
     let raf = 0;
-    let last = performance.now();
-    let ema = 16.7;
-    let lastSet = 0;
+    let frames = 0;
+    let winStart = performance.now();
     const tick = (now: number) => {
-      const dt = now - last;
-      last = now;
-      if (dt > 0 && dt < 250) ema = ema * 0.92 + dt * 0.08;
-      if (now - lastSet >= 500) {
-        lastSet = now;
-        setFps(Math.round(1000 / ema));
+      frames++;
+      const elapsed = now - winStart;
+      if (elapsed >= 500) { // 帧计数法:真实帧率,不会卡在0
+        setFps(Math.max(1, Math.round(frames * 1000 / elapsed)));
+        frames = 0; winStart = now;
       }
       raf = requestAnimationFrame(tick);
     };
@@ -403,6 +401,7 @@ export default function App() {
       setMenuMuted(false);
       try { localStorage.setItem('nightmare-menu-muted', '0'); } catch { /* ignore */ }
       audio.setMuted(false);
+      gameRef.current?.setAudioMuted(false);
       audio.start(mapIdRef.current);
     } else if (audio.ctxState !== 'running' || menuBtnDownStateRef.current !== 'running'
       || Date.now() - menuRunningSinceRef.current < 2000) {
@@ -412,6 +411,7 @@ export default function App() {
       setMenuMuted(true);
       try { localStorage.setItem('nightmare-menu-muted', '1'); } catch { /* ignore */ }
       audio.setMuted(true);
+      gameRef.current?.setAudioMuted(true);
     }
   }, [getMenuAudio]);
   useEffect(() => { hudRef.current = hud; }, [hud]);

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { CASTLE, CASTLE_NEW, HOSPITAL, MAPS, DIFFICULTY_GHOSTS, type MapId, type MapTheme, type Difficulty } from './config';
 import {
-  buildMap, groundHeightAt, hasLineOfSight, syncRoomDoorCollider,
+  buildMap, groundHeightAt, hasLineOfSight, syncRoomDoorCollider, DOOR_OPEN_ANGLE,
   type CastleData, type GhostSpawnCandidate, type KeySpot, type MapRoom, type Wardrobe, castleFloorH } from './castle';
 import { clearRepeatMatCache } from './textures';
 import { clearHospitalSignCache } from './hospital';
@@ -201,6 +201,17 @@ interface Ghost {
 }
 
 const EYE = CASTLE.eyeH;
+/** 碰撞体最近点:门扇线段碰撞取线段最近点,其余AABB钳制 */
+function colliderClosest(c: {minX:number;maxX:number;minZ:number;maxZ:number;blocksSight:boolean;seg?:[number,number,number,number]}, x: number, z: number): [number, number] {
+  if (c.seg) {
+    const [ax, az, bx, bz] = c.seg;
+    const abx = bx - ax, abz = bz - az;
+    const t = clamp(((x - ax) * abx + (z - az) * abz) / (abx * abx + abz * abz || 1), 0, 1);
+    return [ax + abx * t, az + abz * t];
+  }
+  const sh = c.blocksSight ? 0.015 : 0.05;
+  return [clamp(x, c.minX + sh, c.maxX - sh), clamp(z, c.minZ + sh, c.maxZ - sh)];
+}
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 function angleLerp(a: number, b: number, t: number): number {
@@ -265,6 +276,7 @@ export class Game {
     this.qualityStage = mode === 'max' ? 0 : mode === 'high' ? (this.isNativeApp ? 1 : 0) : mode === 'mid' ? 2 : 4;
     this.applyQuality(this.prMaxCap());
   }
+  setAudioMuted(muted: boolean) { this.audio.setMuted(muted); }
   setFpsCap(cap: number) {
     this.fpsCap = [30, 60, 90, 120].includes(cap) ? cap : 120;
     this.lastFrameT = 0;
@@ -2195,7 +2207,7 @@ export class Game {
         st.anim = clamp(st.anim + Math.sign(target - st.anim) * dt * 1.9, 0, 1);
         syncRoomDoorCollider(door, st.anim);
         const e = st.anim * st.anim * (3 - 2 * st.anim);
-        door.pivot.rotation.y = (door.pivot.userData.baseRy as number) + door.swing * e * 1.85;
+        door.pivot.rotation.y = (door.pivot.userData.baseRy as number) + door.swing * e * DOOR_OPEN_ANGLE;
       } // 已停稳的门不每帧写 rotation（65扇×长时=矩阵更新浪费）
     }
     // 女鬼推门：巡逻/追击贴近关着的门自动推开（不卡门）；客人端由房主同步
@@ -2980,7 +2992,7 @@ export class Game {
         if (q.stageT >= 45) {
           q.stageT = 0; q.stage++;
           this.showMessage(q.stage >= 6 ? '06:00——天亮了！完成驱魔后冲前院铁门' : `座钟敲过——现在是 ${['00:00','01:00','02:00','03:00','04:00','05:00','06:00'][q.stage]}，她更近了`);
-          this.audio.thunder(true);
+          this.audio.houseAlarmHit(); this.audio.houseKnock(true, this.panTo(new THREE.Vector3(0, 4, -6.25)), this.player.distanceTo(new THREE.Vector3(0, 4, -6.25)));
           if (this.netRole === 'host') this.cb.onPuzzleSync?.();
           this.pushHud();
         }
@@ -2991,14 +3003,14 @@ export class Game {
           q.events++;
           const kind = ['knock', 'figure', 'lamp', 'window'][q.events % 4];
           q.illusion = kind;
-          if (kind === 'knock') { this.audio.lockedDoor(); this.showMessage('笃、笃、笃——玄关大门外有人敲门（真假难辨）'); }
-          else if (kind === 'figure') { this.showMessage('那边站着一个人影……别眨眼（去书房监控辨真假）'); }
+          if (kind === 'knock') { this.audio.houseKnock(false, this.panTo(new THREE.Vector3(0, 4, -6.25)), this.player.distanceTo(new THREE.Vector3(0, 4, -6.25))); this.showMessage('笃、笃、笃——玄关大门外有人敲门（真假难辨）'); }
+          else if (kind === 'figure') { this.audio.houseWhisper(this.panTo(new THREE.Vector3(0, 4, -5.6)), 5); this.audio.houseFootsteps(this.panTo(new THREE.Vector3(0, 4, -5.6)), 7, false); this.showMessage('那边站着一个人影……别眨眼（去书房监控辨真假）'); }
           else if (kind === 'window') {
             const wid = q.events % 3;
             if (!q.windows.includes(wid)) q.windows.push(wid);
-            this.showMessage('楼上/楼下传来窗户自己滑开的声音，冷风灌进来');
+            this.audio.houseCreak((Math.random() - 0.5) * 1.4, 6); this.showMessage('楼上/楼下传来窗户自己滑开的声音，冷风灌进来');
           }
-          else { this.candleDim = Math.max(this.candleDim, 0.55); this.showMessage('吊灯毫无征兆地闪了几下'); }
+          else { this.candleDim = Math.max(this.candleDim, 0.55); this.audio.houseCreak(0, 4); this.showMessage('吊灯毫无征兆地闪了几下'); }
           this.applyQuestVisuals();
           if (this.netRole === 'host') this.cb.onPuzzleSync?.();
           this.pushHud();
@@ -3016,14 +3028,14 @@ export class Game {
             }
           }
         } else this.houseCampT = Math.max(0, this.houseCampT - dt * 2);
-        if (q.sanity <= 0) { q.sanity = 35; this.showMessage('理智崩溃——她贴着耳边笑了一声，理智恢复少许'); for (const g of this.ghosts) { g.alert = 1; g.lastKnown.copy(this.player); if (g.state === 'patrol') this.setMonsterState(g, 'alert'); this.pathTo(g, this.player.clone()); } }
+        if (q.sanity <= 0) { q.sanity = 35; this.audio.houseWhisper(0, 2); this.audio.houseAlarmHit(); this.showMessage('理智崩溃——她贴着耳边笑了一声，理智恢复少许'); for (const g of this.ghosts) { g.alert = 1; g.lastKnown.copy(this.player); if (g.state === 'patrol') this.setMonsterState(g, 'alert'); this.pathTo(g, this.player.clone()); } }
       }
       if (!q.exorcised && q.fuse && anyHoldNear(-5.2, 4, -4.9, 2.6)) {
         this.questHoldT += dt;
         if (this.questHoldT >= 5) {
           this.questHoldT = 0; q.exorcised = true;
           this.showMessage('驱魔完成！石雕祭坛冷火燃起——撑到 06:00 冲前院铁门，她狂暴了');
-          this.alarmT = Math.max(this.alarmT, 40);
+          this.alarmT = Math.max(this.alarmT, 40); this.audio.houseAlarmHit();
           if (this.netRole === 'host') this.cb.onPuzzleSync?.();
           this.pushHud();
         }
@@ -3889,10 +3901,10 @@ export class Game {
     const [spawnX, spawnDz] = spawnOffsets[this.spawnIndex] ?? [0, 0];
     // 新古堡出生在城堡外前庭（0,0,22.6），面朝北仰视城堡，过吊桥从半升铁栅下进正门大厅
     // 医院出生在 1F 正门大厅（0,0,11.5），面朝北向大厅/走廊，急诊大门在身后南墙
-    if (this.mapId === 'house') this.player.set(spawnX * 0.4, 4, -4.6 + spawnDz * 0.4); // 旧宅玄关守夜
+    if (this.mapId === 'house') this.player.set(spawnX * 0.4, 4, -4.35 + spawnDz * 0.4); // 旧宅玄关守夜,面朝屋内(南)
     else this.player.set(spawnX, 0, this.mapId === 'castle' ? CASTLE_NEW.spawn.z + spawnDz
       : this.mapId === 'school' ? 6.5 + spawnDz : 11.5 + spawnDz);
-    this.yaw = 0;
+    this.yaw = 0; // yaw0面朝南(+z屋内),旧宅玄关出生不对锁死大门
     this.pitch = 0;
     this.keysCollected = 0;
     this.puzzle = emptyPuzzle();
@@ -3966,7 +3978,7 @@ export class Game {
       this.roomDoorState.set(door.id, { open: door.initialAnim > 0.3, anim: door.initialAnim });
       syncRoomDoorCollider(door, door.initialAnim);
       const e = door.initialAnim * door.initialAnim * (3 - 2 * door.initialAnim);
-      door.pivot.rotation.y = (door.pivot.userData.baseRy as number) + door.swing * e * 1.85;
+      door.pivot.rotation.y = (door.pivot.userData.baseRy as number) + door.swing * e * DOOR_OPEN_ANGLE;
     }
     this.allGhosts.forEach((g, i) => { g.rig.group.visible = i < this.ghosts.length; });
     this.castle.doorChains.visible = true;
@@ -4322,9 +4334,7 @@ export class Game {
       if (c.minY >= feetY + height - 0.02) continue; // 完全在头顶之上
       if (airborne && c.tag === 'rail' && feetY > this.jumpGroundY + 0.5) continue; // 跳起收腿翻栏杆
       if (!airborne && !c.blocksSight && c.maxY <= feetY + 0.92) continue; // 地面自动迈上低家具
-      const sh = c.blocksSight ? 0.015 : 0.05;
-      const cx = clamp(x, c.minX + sh, c.maxX - sh);
-      const cz = clamp(z, c.minZ + sh, c.maxZ - sh);
+      const [cx, cz] = colliderClosest(c, x, z);
       const dx = x - cx, dz = z - cz;
       if (dx * dx + dz * dz < r * r) return true;
     }
@@ -4341,9 +4351,7 @@ export class Game {
       if (c.minY >= feetY + height - 0.02) continue;
       if (airborne && c.tag === 'rail' && feetY > this.jumpGroundY + 0.5) continue;
       if (!airborne && !c.blocksSight && c.maxY <= feetY + 0.92) continue;
-      const sh = c.blocksSight ? 0.015 : 0.05;
-      const cx = clamp(x, c.minX + sh, c.maxX - sh);
-      const cz = clamp(z, c.minZ + sh, c.maxZ - sh);
+      const [cx, cz] = colliderClosest(c, x, z);
       const d = Math.hypot(x - cx, z - cz);
       if (d < r) pen = Math.max(pen, r - d);
     }
@@ -4357,9 +4365,7 @@ export class Game {
     let limit = Infinity;
     for (const c of this.castle.colliders) {
       if (c.minY <= feetY + 0.9 || c.minY > feetY + height + 1.3) continue;
-      const sh = c.blocksSight ? 0.015 : 0.05;
-      const cx = clamp(x, c.minX + sh, c.maxX - sh);
-      const cz = clamp(z, c.minZ + sh, c.maxZ - sh);
+      const [cx, cz] = colliderClosest(c, x, z);
       const dx = x - cx, dz = z - cz;
       if (dx * dx + dz * dz < r * r) limit = Math.min(limit, c.minY - height);
     }
@@ -4378,9 +4384,7 @@ export class Game {
         if (!this.grounded && c.tag === 'rail' && this.player.y > this.jumpGroundY + 0.5) continue; // 翻栏杆中不推出
         // 站在家具顶面上时支撑家具不推出（顶面与碰撞顶差 ≤0.3 的床/沙发等）
         if (this.grounded && c.maxY <= this.player.y + 0.32) continue;
-        const sh = c.blocksSight ? 0.015 : 0.05;
-        const cx = clamp(this.player.x, c.minX + sh, c.maxX - sh);
-        const cz = clamp(this.player.z, c.minZ + sh, c.maxZ - sh);
+        const [cx, cz] = colliderClosest(c, this.player.x, this.player.z);
         let dx = this.player.x - cx, dz = this.player.z - cz;
         const d2 = dx * dx + dz * dz;
         if (d2 >= r * r) continue;
@@ -4390,6 +4394,7 @@ export class Game {
           this.player.x = cx + (dx / d) * r;
           this.player.z = cz + (dz / d) * r;
         } else {
+          const sh = 0.015;
           const left = this.player.x - (c.minX + sh), right = (c.maxX - sh) - this.player.x;
           const near = this.player.z - (c.minZ + sh), far = (c.maxZ - sh) - this.player.z;
           const m = Math.min(left, right, near, far);
@@ -4467,9 +4472,7 @@ export class Game {
     for (const c of this.castle.colliders) {
       if (c.tag === 'stairbody') continue; // 女鬼浮上楼梯，台阶实体不挡（防卡梯）
       if (c.maxY < feetY + minTop || c.minY > feetY + 1.9) continue;
-      const sh = c.blocksSight ? 0.015 : 0.05; // 与玩家同内收，女鬼不卡家具角
-      const cx = clamp(x, c.minX + sh, c.maxX - sh);
-      const cz = clamp(z, c.minZ + sh, c.maxZ - sh);
+      const [cx, cz] = colliderClosest(c, x, z);
       const dx = x - cx, dz = z - cz;
       if (dx * dx + dz * dz < r * r) return true;
     }
@@ -4483,9 +4486,7 @@ export class Game {
     for (const c of this.castle.colliders) {
       if (c.tag === 'stairbody') continue; // 台阶实体不推出（女鬼/远端玩家在梯上）
       if (c.maxY < pos.y + 0.25 || c.minY > pos.y + 1.9) continue;
-      const sh = c.blocksSight ? 0.015 : 0.05;
-      const cx = clamp(pos.x, c.minX + sh, c.maxX - sh);
-      const cz = clamp(pos.z, c.minZ + sh, c.maxZ - sh);
+      const [cx, cz] = colliderClosest(c, pos.x, pos.z);
       let dx = pos.x - cx, dz = pos.z - cz;
       const d2 = dx * dx + dz * dz;
       if (d2 >= r * r) continue;
@@ -4494,7 +4495,7 @@ export class Game {
         pos.x = cx + (dx / d) * r;
         pos.z = cz + (dz / d) * r;
       } else {
-        // 中心在盒内：沿最小穿透轴推出
+        const sh = 0.015;
         const left = pos.x - (c.minX + sh), right = (c.maxX - sh) - pos.x;
         const near = pos.z - (c.minZ + sh), far = (c.maxZ - sh) - pos.z;
         const m = Math.min(left, right, near, far);
@@ -6183,6 +6184,9 @@ export class Game {
           dist, this.panTo(near.pos), near.state === 'chase', near.speedNow > 0.1, dt,
           this.pressure, this.keysCollected, stare, occluded, !!this.hiddenIn,
         );
+        if (this.mapId === 'house') this.audio.houseUpdate(
+          this.houseQ.stage, this.houseQ.sanity, !!this.hiddenIn,
+          this.alarmT > 0 || this.houseQ.exorcised, dt, dist, this.panTo(near.pos));
         // 单只女鬼时此叠加循环自然无对象（保留兼容多鬼结构）
         this.extraSobTimer -= dt;
         if (this.extraSobTimer <= 0) {

@@ -10,12 +10,30 @@
  */
 import type { MapId } from './config';
 
+/** 旧宅音效槽位:填入采样URL即替换合成兜底,留空=WebAudio合成 */
+export const HOUSE_AUDIO_SLOTS = {
+  room_tone: '', knock_real: '', knock_fake: '', footsteps: '',
+  whisper: '', heartbeat: '', jumpscare: '',
+} as const;
+export type HouseAudioSlot = keyof typeof HOUSE_AUDIO_SLOTS;
+
 export class HorrorAudio {
   private theme: MapId = 'castle';
   private get hosp() { return this.theme === 'hospital'; }
   private humGain: GainNode | null = null;
   private rainGain: GainNode | null = null;
   private rainLevel = 0;
+  // 旧宅分层总线:底噪/环境/警报/UI,全经master受音乐开关控制
+  private busRoom: GainNode | null = null;
+  private busEnv: GainNode | null = null;
+  private busAlarm: GainNode | null = null;
+  private busUi: GainNode | null = null;
+  private roomToneGain: GainNode | null = null;
+  private houseMuted = false;
+  private houseCooldown = new Map<string, number>();
+  private houseTimer = 6;
+  houseCounts: Record<string, number> = {};
+  houseState = { stage: 0, sanity: 100, hidden: false, alarm: false, roomTone: 0 };
 
   /** 切换地图音效集（古堡风声/铁链 ↔ 医院荧光嗡鸣/瓷砖脚步） */
   setTheme(mapId: MapId) {
@@ -102,6 +120,9 @@ export class HorrorAudio {
     this.duckGain = ctx.createGain();
     this.duckGain.gain.value = 1;
     this.master.connect(this.duckGain).connect(comp);
+    if (this.houseMuted) this.master.gain.value = 0;
+    const mkBus = (v: number) => { const g = ctx.createGain(); g.gain.value = v; g.connect(this.master!); return g; };
+    this.busRoom = mkBus(0.9); this.busEnv = mkBus(1); this.busAlarm = mkBus(1); this.busUi = mkBus(0.8);
     // 幽灵回声总线：延迟+反馈+低通，人声采样按距离送入（远处回声更重）
     this.echoSend = ctx.createGain();
     this.echoSend.gain.value = 1;
@@ -159,6 +180,11 @@ export class HorrorAudio {
     this.rainGain = ctx.createGain();
     this.rainGain.gain.value = 0;
     rainSrc.connect(rainHp).connect(rainLp).connect(this.rainGain).connect(this.master);
+    // 旧宅室内底噪:低通噪声(管线/雨夜闷响)+50Hz电 hum,无大厅长混响
+    const rt = this.loopNoise();
+    const rtLp = ctx.createBiquadFilter(); rtLp.type = 'lowpass'; rtLp.frequency.value = 240;
+    this.roomToneGain = ctx.createGain(); this.roomToneGain.gain.value = 0;
+    rt.connect(rtLp).connect(this.roomToneGain).connect(this.busRoom ?? this.master);
 
     // ---- 低频氛围 drone ----
     const drone = ctx.createOscillator();
@@ -711,6 +737,123 @@ export class HorrorAudio {
         if (Math.random() < 0.6) this.drip(pan2); // 远处滴水更频繁
       } // 古堡雷声改由闪电事件触发（先闪后雷），此处不再随机
     }
+  }
+
+
+  /** 音乐开关:游戏音效总线静音(与右上开关同步) */
+  setMuted(muted: boolean) {
+    this.houseMuted = muted;
+    if (this.ctx && this.master) this.master.gain.setTargetAtTime(muted ? 0 : 0.9, this.ctx.currentTime, 0.12);
+  }
+  get mutedState() { return this.houseMuted; }
+  private houseReady(key: string, cooldown: number): boolean {
+    const now = this.ctx?.currentTime ?? 0;
+    if ((this.houseCooldown.get(key) ?? -99) + cooldown > now) return false;
+    this.houseCooldown.set(key, now);
+    this.houseCounts[key] = (this.houseCounts[key] ?? 0) + 1;
+    return true;
+  }
+  /** 近场3D:距离衰减+声像+隔墙低通,送指定总线 */
+  private houseSpatial(pan: number, dist: number, bus: GainNode | null): GainNode | null {
+    if (!this.ctx || !this.master) return null;
+    const g = this.ctx.createGain();
+    g.gain.value = 1 / (1 + Math.pow(Math.max(0, dist) / 5.5, 1.6));
+    const lp = this.ctx.createBiquadFilter(); lp.type = 'lowpass';
+    lp.frequency.value = this.houseState.hidden ? 650 : Math.max(700, 9000 - dist * 650);
+    const p = this.ctx.createStereoPanner(); p.pan.value = Math.max(-1, Math.min(1, pan));
+    g.connect(lp).connect(p).connect(bus ?? this.master);
+    return g;
+  }
+  private houseNoise(dur: number, type: BiquadFilterType, freq: number, gain: number,
+    pan: number, dist: number, bus: GainNode | null, delay = 0, q = 0.9) {
+    if (!this.ctx || !this.noiseBuf) return;
+    const out = this.houseSpatial(pan, dist, bus); if (!out) return;
+    const t = this.ctx.currentTime + delay;
+    const src = this.ctx.createBufferSource(); src.buffer = this.noiseBuf;
+    src.playbackRate.value = 0.85 + Math.random() * 0.3;
+    const f = this.ctx.createBiquadFilter(); f.type = type; f.frequency.value = freq; f.Q.value = q;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(gain, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    src.connect(f).connect(g).connect(out);
+    src.start(t, Math.random() * 1.2); src.stop(t + dur + 0.05);
+  }
+  private houseTone(f0: number, f1: number, dur: number, gain: number,
+    pan: number, dist: number, bus: GainNode | null, delay = 0) {
+    if (!this.ctx) return;
+    const out = this.houseSpatial(pan, dist, bus); if (!out) return;
+    const t = this.ctx.currentTime + delay;
+    const o = this.ctx.createOscillator(); o.type = 'sine';
+    o.frequency.setValueAtTime(f0, t);
+    o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(gain, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g).connect(out); o.start(t); o.stop(t + dur + 0.05);
+  }
+  /** 敲门:真=实木重击,假=空心偏高;冷却防轰炸 */
+  houseKnock(real: boolean, pan = 0, dist = 6) {
+    if (!this.houseReady(real ? 'knock_real' : 'knock_fake', 6)) return;
+    for (let i = 0; i < 3; i++) {
+      this.houseTone(real ? 118 : 168, real ? 62 : 96, 0.22, real ? 0.5 : 0.34, pan, dist, this.busEnv, i * 0.42);
+      this.houseNoise(0.09, 'lowpass', real ? 520 : 900, 0.22, pan, dist, this.busEnv, i * 0.42);
+    }
+  }
+  houseFootsteps(pan = 0, dist = 8, real = false) {
+    if (!this.houseReady('footsteps', 5)) return;
+    const n = real ? 5 : 4;
+    for (let i = 0; i < n; i++) {
+      this.houseNoise(0.11, 'lowpass', 420, 0.2, pan * (1 - i / n * 0.4), Math.max(1.5, dist - i * 0.7), this.busEnv, i * 0.48);
+      this.houseNoise(0.06, 'bandpass', 1500, 0.05, pan, dist, this.busEnv, i * 0.48 + 0.03, 2);
+    }
+  }
+  houseWhisper(pan = 0, dist = 5) {
+    if (!this.houseReady('whisper', 7)) return;
+    if (!this.playVoice('whisper', dist, pan, false, this.houseState.hidden)) {
+      for (let i = 0; i < 3; i++)
+        this.houseNoise(0.5, 'bandpass', 1400 + Math.random() * 900, 0.06, pan, dist, this.busEnv, i * 0.38, 3.5);
+    }
+  }
+  houseCreak(pan = 0, dist = 7) { // 木质微响/管线
+    if (!this.houseReady('creak', 4)) return;
+    this.houseTone(180 + Math.random() * 160, 90, 0.5, 0.05, pan, dist, this.busEnv);
+    this.houseNoise(0.35, 'bandpass', 700, 0.035, pan, dist, this.busEnv, 0.05, 4);
+  }
+  /** 突袭/撤离重击警报 */
+  houseAlarmHit() {
+    if (!this.houseReady('jumpscare', 3)) return;
+    this.houseTone(72, 34, 0.9, 0.65, 0, 1, this.busAlarm);
+    this.houseNoise(0.7, 'lowpass', 900, 0.4, 0, 1, this.busAlarm);
+    this.houseTone(1240, 620, 0.5, 0.12, 0, 2, this.busAlarm, 0.02);
+  }
+  houseUi() { this.houseTone(880, 880, 0.08, 0.06, 0, 0.5, this.busUi); }
+  /** 旧宅每帧:底噪/雨夜/阶段递增骚扰/低理智幻觉,冷却防轰炸;躲藏高频衰减 */
+  houseUpdate(stage: number, sanity: number, hidden: boolean, alarm: boolean, dt: number, ghostDist = 99, ghostPan = 0) {
+    this.houseState = { stage, sanity, hidden, alarm, roomTone: this.houseState.roomTone };
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const rt = this.theme === 'house' ? (hidden ? 0.012 : 0.02 + stage * 0.0025) : 0;
+    this.houseState.roomTone = rt;
+    this.roomToneGain?.gain.setTargetAtTime(rt, t, 0.8);
+    if (this.theme !== 'house') return;
+    this.setRain(hidden ? 0.35 : 0.55); // 雨夜窗外闷响
+    this.houseTimer -= dt;
+    if (this.houseTimer > 0) return;
+    const lowSan = sanity < 45;
+    const base = Math.max(5, 17 - stage * 2.2 - (lowSan ? 4 : 0));
+    this.houseTimer = base + Math.random() * 8;
+    const roll = Math.random();
+    const pan = (Math.random() - 0.5) * 1.6;
+    if (alarm && roll < 0.3) this.houseFootsteps(ghostPan, Math.max(3, ghostDist), true);
+    else if (roll < 0.28) this.houseCreak(pan, 5 + Math.random() * 6);
+    else if (roll < 0.48) this.houseFootsteps(pan, 7 + Math.random() * 5, false);
+    else if (roll < 0.66) this.houseWhisper(pan, 4 + Math.random() * 4);
+    else if (roll < 0.82) this.houseKnock(false, pan, 6 + Math.random() * 4);
+    else this.houseCreak(-pan, 8);
+  }
+  getHouseAudioState() {
+    return { ...this.houseState, muted: this.houseMuted, counts: { ...this.houseCounts },
+      slots: { ...HOUSE_AUDIO_SLOTS }, rain: this.rainLevel };
   }
 
   /** 闪电后雷声：低频轰隆 + 初裂，躲柜/暂停闷响 */

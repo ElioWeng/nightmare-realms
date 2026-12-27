@@ -7,11 +7,13 @@ import { buildSchool, schoolGroundCandidates } from './school';
 import { buildHouse, houseGroundCandidates } from './house';
 import { buildCastleNew, castleGroundCandidates } from './castleNew';
 
+export const DOOR_OPEN_ANGLE = 2.88; // 165°贴墙开足,不挡过道
 export interface Collider {
   minX: number; maxX: number; minZ: number; maxZ: number;
   minY: number; maxY: number;
   blocksSight: boolean;
   tag?: string; // 'wall' | 'rail'（穿模审计分类用）
+  seg?: [number, number, number, number]; // 门扇线段碰撞(斜开时不用包围盒堵过道)
 }
 
 export interface Candle { pos: THREE.Vector3; flame: THREE.Mesh; glow: THREE.Sprite; phase: number; kind: 'candle' | 'tube' }
@@ -28,7 +30,7 @@ export interface NoteItem {
 }
 export interface RoomDoor {
   id: number; floor: number; x: number; z: number; nx: number; nz: number;
-  width: number; pivot: THREE.Group; swing: 1 | -1; initialAnim: number;
+  width: number; leafW?: number; leafH?: number; pivot: THREE.Group; swing: 1 | -1; initialAnim: number;
   collider: Collider; // 动态碰撞：关门挡人挡视线，开门缩到铰链侧
   lockMesh?: THREE.Group; // 学校解谜挂锁视觉（engine 按锁定状态显隐）
 }
@@ -1188,33 +1190,45 @@ export class Builder {
   roomDoor(id: number, floor: number, x: number, y: number, z: number,
     nx: number, nz: number, width: number, swing: 1 | -1, initialAnim: number,
     label?: string): RoomDoor {
-    const tx = -nz, tz = nx; // 门洞切线（门扇展开方向）
-    const hingeX = x - tx * (width / 2), hingeZ = z - tz * (width / 2);
-    // 开门方向避让：门扇打开后贴的那侧若有家具/墙，翻到另一侧（不穿模不堵门）
-    const leafCenterBlocked = (sg: number) => {
-      const cx = hingeX + nx * sg * (width / 2), cz = hingeZ + nz * sg * (width / 2);
-      return this.colliders.some((c) => c.maxY > y + 0.2 && c.minY < y + 2
-        && cx > c.minX - 0.1 && cx < c.maxX + 0.1 && cz > c.minZ - 0.1 && cz < c.maxZ + 0.1);
+    const tx = -nz, tz = nx;
+    const house = this.mapId === 'house';
+    // 正常比例:住宅0.92x2.08/教学楼1.0x2.12/医院1.1x2.12/古堡1.25x2.35(双开大门保留宽)
+    const capW = house ? 0.92 : this.school ? 1.0 : this.hosp ? 1.1 : 1.25;
+    const leafW = width > 1.9 ? width - 0.1 : Math.min(width - 0.04, capW);
+    const holeH = house ? 2.2 : this.school ? 2.5 : this.hosp ? 2.45 : 2.8;
+    const h = house ? 2.08 : this.school || this.hosp ? 2.12 : 2.35;
+    const hingeX = x - tx * (leafW / 2), hingeZ = z - tz * (leafW / 2);
+    // 开门侧选择:门扇贴墙平放段被家具挡住的一侧避开(墙本身不算)
+    const flatBlocked = (sg: number) => {
+      let score = 0;
+      for (let t = 0.25; t < leafW; t += 0.25) {
+        const px = hingeX - tx * t + nx * sg * 0.26, pz = hingeZ - tz * t + nz * sg * 0.26;
+        if (this.colliders.some((c) => c.tag !== 'wall' && c.maxY > y + 0.2 && c.minY < y + 2
+          && px > c.minX && px < c.maxX && pz > c.minZ && pz < c.maxZ)) score++;
+      }
+      return score;
     };
-    if (leafCenterBlocked(swing) && !leafCenterBlocked(-swing)) swing = (-swing) as 1 | -1;
+    if (flatBlocked(swing) > flatBlocked(-swing)) swing = (-swing) as 1 | -1;
     const pivot = new THREE.Group();
-    pivot.position.set(hingeX, y, hingeZ);
-    const baseRy = Math.atan2(-nx, -nz); // 本地 +X 对齐切线
-    pivot.rotation.y = baseRy + swing * initialAnim * 1.85;
+    // 枢轴偏到开门侧墙面外0.24,开165°门扇贴墙不钻墙不挡过道
+    pivot.position.set(hingeX + nx * swing * 0.24, y, hingeZ + nz * swing * 0.24);
+    const baseRy = Math.atan2(-nx, -nz);
+    pivot.rotation.y = baseRy + swing * initialAnim * DOOR_OPEN_ANGLE;
     pivot.userData.baseRy = baseRy;
-    const h = this.hosp ? 2.43 : this.school ? 2.48 : 2.78; // 贴门洞高(医院2.45/学校2.5/古堡2.8),封门上方缝隙
-    const w = width - 0.06;
+    pivot.userData.swing = swing;
+    const w = leafW;
     const geos: THREE.BufferGeometry[] = [];
     const slab = new THREE.BoxGeometry(w, h, 0.07);
-    slab.translate(w / 2 + 0.03, h / 2, 0);
+    slab.translate(w / 2, h / 2, 0);
     geos.push(slab);
     if (this.hosp || this.school) {
       const kick = new THREE.BoxGeometry(w - 0.1, 0.32, 0.09);
-      kick.translate(w / 2 + 0.03, 0.18, 0); geos.push(kick);
+      kick.translate(w / 2, 0.18, 0); geos.push(kick);
     }
     const leafMat = this.school ? this.schoolDoorMat(true)
       : this.hosp ? this.mats.wallLower
-      : (() => { // 古堡重木门:深色旧橡木,不再浅色木板
+      : house ? this.mats.darkWood
+      : (() => {
           if (!this._castleDoorMat) {
             this._castleDoorMat = this.mats.darkWood.clone();
             this._castleDoorMat.color.setHex(0x4c3a28);
@@ -1225,9 +1239,24 @@ export class Builder {
     const leaf = new THREE.Mesh(mergeGeometries(geos)!, leafMat);
     leaf.castShadow = true; leaf.receiveShadow = true;
     pivot.add(leaf);
+    // 门框填充:洞口比门扇宽/高的部分用门框+门楣补齐(无缝隙,门扇正常尺寸)
+    const frameMat = this.hosp || this.school ? this.mats.iron : this.mats.darkWood;
+    const jamb = (off: number, jw: number) => {
+      if (jw < 0.03) return;
+      const jm = new THREE.Mesh(new THREE.BoxGeometry(Math.abs(tx) > 0.5 ? jw : 0.3, holeH, Math.abs(tz) > 0.5 ? jw : 0.3), frameMat);
+      jm.position.set(x + tx * off, y + holeH / 2, z + tz * off);
+      this.group.add(jm);
+    };
+    jamb(-(leafW / 2 + (width - leafW) / 4), (width - leafW) / 2);
+    jamb(leafW / 2 + (width - leafW) / 4, (width - leafW) / 2);
+    if (holeH - h > 0.03) { // 门楣/亮子填充
+      const tr = new THREE.Mesh(new THREE.BoxGeometry(Math.abs(tx) > 0.5 ? width : 0.3, holeH - h, Math.abs(tz) > 0.5 ? width : 0.3), frameMat);
+      tr.position.set(x, y + (h + holeH) / 2, z);
+      this.group.add(tr);
+    }
     if (this.school) {
       this.schoolDoorDetail(pivot, w, h, label);
-      if (label) { // 房号牌:门边墙上深蓝牌白字+银条(Ma参考图)
+      if (label) {
         let mat = this._doorPlateCache.get(label);
         if (!mat) {
           const cv = document.createElement('canvas'); cv.width = 256; cv.height = 128;
@@ -1247,37 +1276,48 @@ export class Builder {
         plateMesh.rotation.y = Math.atan2(nx, nz);
         this.group.add(plateMesh);
       }
-    } else if (this.hosp) { // 小窗（积灰玻璃）+ 把手
-      const win = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.62, 0.09),
+    } else if (this.hosp) {
+      const win = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.55, 0.09),
         new THREE.MeshStandardMaterial({ color: 0x2c3a36, roughness: 0.35, metalness: 0.2 }));
-      win.position.set(w - 0.32, 1.62, 0); pivot.add(win);
-      const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.3, 6), this.mats.brass);
-      handle.rotation.z = Math.PI / 2; handle.position.set(w - 0.14, 1.05, 0.09); pivot.add(handle);
-    } else { // 中世纪重木门:铁箍(独立铁材质,不再白色横条)+铆钉+双面铁环+铰链
+      win.position.set(w - 0.28, 1.5, 0); pivot.add(win);
+      for (const side of [1, -1]) {
+        const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.24, 6), this.mats.brass);
+        handle.rotation.z = Math.PI / 2; handle.position.set(w - 0.2, 1.02, side * 0.09); pivot.add(handle);
+      }
+    } else if (house) { // 住宅木门:镶板+球形锁双面
+      for (const side of [1, -1]) {
+        for (const [py, ph] of [[1.45, 0.85], [0.55, 0.75]] as const) {
+          const panel = new THREE.Mesh(new THREE.BoxGeometry(w - 0.28, ph, 0.02), this.mats.darkWood);
+          panel.position.set(w / 2, py, side * 0.045); pivot.add(panel);
+        }
+        const knob = new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 8), this.mats.brass);
+        knob.position.set(w - 0.13, 1.0, side * 0.09); pivot.add(knob);
+      }
+    } else { // 古堡重木门铁箍铆钉铁环
       const ironGeos: THREE.BufferGeometry[] = [];
-      for (const by of [0.42, h / 2, h - 0.42]) {
-        const band = new THREE.BoxGeometry(w - 0.02, 0.13, 0.105);
-        band.translate(w / 2 + 0.03, by, 0); ironGeos.push(band);
-        for (let i = 0; i < 6; i++) { // 铆钉
-          const stud = new THREE.SphereGeometry(0.028, 8, 6);
-          stud.translate(0.14 + (i * (w - 0.2)) / 5, by, 0.055); ironGeos.push(stud);
-          const stud2 = new THREE.SphereGeometry(0.028, 8, 6);
-          stud2.translate(0.14 + (i * (w - 0.2)) / 5, by, -0.055); ironGeos.push(stud2);
+      for (const by of [0.38, h / 2, h - 0.38]) {
+        const band = new THREE.BoxGeometry(w - 0.02, 0.12, 0.105);
+        band.translate(w / 2, by, 0); ironGeos.push(band);
+        for (let i = 0; i < 5; i++) {
+          for (const sz of [0.055, -0.055]) {
+            const stud = new THREE.SphereGeometry(0.026, 8, 6);
+            stud.translate(0.13 + (i * (w - 0.2)) / 4, by, sz); ironGeos.push(stud);
+          }
         }
       }
-      for (const hy of [0.42, h - 0.42]) { // 铰链叶
-        const hinge = new THREE.BoxGeometry(0.34, 0.09, 0.11);
-        hinge.translate(0.17, hy, 0); ironGeos.push(hinge);
+      for (const hy of [0.38, h - 0.38]) {
+        const hinge = new THREE.BoxGeometry(0.32, 0.09, 0.11);
+        hinge.translate(0.16, hy, 0); ironGeos.push(hinge);
       }
       const ironMesh = new THREE.Mesh(mergeGeometries(ironGeos)!, this.mats.iron);
       ironMesh.castShadow = true;
       pivot.add(ironMesh);
-      for (const sz of [1, -1]) { // 双面铁环把手+底座
-        const plate = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.03, 12), this.mats.iron);
+      for (const sz of [1, -1]) {
+        const plate = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.03, 12), this.mats.iron);
         plate.rotation.x = Math.PI / 2;
-        plate.position.set(w - 0.18, 1.32, sz * 0.055); pivot.add(plate);
-        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.095, 0.018, 7, 16), this.mats.iron);
-        ring.position.set(w - 0.18, 1.2, sz * 0.1); pivot.add(ring);
+        plate.position.set(w - 0.17, 1.18, sz * 0.055); pivot.add(plate);
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.09, 0.017, 7, 16), this.mats.iron);
+        ring.position.set(w - 0.17, 1.06, sz * 0.1); pivot.add(ring);
       }
     }
     this.group.add(pivot);
@@ -1287,7 +1327,7 @@ export class Builder {
     };
     this.colliders.push(collider);
     const door: RoomDoor = {
-      id, floor, x, z, nx, nz, width, pivot, swing, initialAnim, collider,
+      id, floor, x, z, nx, nz, width, leafW, leafH: h, pivot, swing, initialAnim, collider,
     };
     this.syncRoomDoorCollider(door, initialAnim);
     return door;
@@ -4645,17 +4685,18 @@ export function buildCastle(): CastleData {
 
 /** 按开合程度改写门碰撞：关/微开挡满门洞；半开以上缩到铰链侧贴墙条 */
 export function syncRoomDoorCollider(door: RoomDoor, anim: number) {
-  // Ma 12-27录屏:开门后碰撞只剩铰链小块,玩家能走进门扇镜头穿模。
-  // 改:碰撞=门扇当前角度线段的包围盒(铰链->门边),开/关/半开全程挡人。
   const c = door.collider;
   const tx = -door.nz, tz = door.nx;
-  const hx = door.x - tx * (door.width / 2), hz = door.z - tz * (door.width / 2);
+  const lw = door.leafW ?? door.width;
+  const hx = door.x - tx * (lw / 2) + door.nx * door.swing * 0.24;
+  const hz = door.z - tz * (lw / 2) + door.nz * door.swing * 0.24;
   const e = anim * anim * (3 - 2 * anim);
   const baseRy = (door.pivot.userData.baseRy as number) ?? Math.atan2(-door.nx, -door.nz);
-  const th = baseRy + door.swing * e * 1.85;
-  const dx = Math.cos(th), dz = -Math.sin(th); // 本地+X(门扇展开方向)的世界方向
-  const ex = hx + dx * door.width, ez = hz + dz * door.width;
-  const pad = 0.1;
+  const th = baseRy + door.swing * e * DOOR_OPEN_ANGLE;
+  const dx = Math.cos(th), dz = -Math.sin(th);
+  const ex = hx + dx * lw, ez = hz + dz * lw;
+  c.seg = [hx, hz, ex, ez]; // 线段碰撞:斜开门扇只挡自身,不用包围盒封过道
+  const pad = 0.07;
   c.minX = Math.min(hx, ex) - pad; c.maxX = Math.max(hx, ex) + pad;
   c.minZ = Math.min(hz, ez) - pad; c.maxZ = Math.max(hz, ez) + pad;
   c.blocksSight = anim < 0.3;

@@ -136,32 +136,45 @@ export function hospitalObjective(q: HospitalQuest): string {
 
 /* ---------- SHE MUST LIVE 旧宅守夜 ---------- */
 export interface HouseQuest {
-  stage: number; // 0..4 逐时阶段 23:00->04:00
+  stage: number; // 0..6 逐时阶段 00:00->06:00
   stageT: number; sanity: number; exorcised: boolean;
   gateProgress: number; gateOpen: boolean; illusion: string; events: number;
+  fuse: boolean; // B1 备用保险丝（驱魔前置）
+  supply: number; // 厨房符咒/蜡烛补给剩余次数
+  windows: number[]; // 已打开的窗 id（门窗状态联机同步）
+  checked: number; // 女儿卧室安抚/检查次数
 }
 export const emptyHouseQuest = (): HouseQuest => ({
   stage: 0, stageT: 0, sanity: 100, exorcised: false,
   gateProgress: 0, gateOpen: false, illusion: '', events: 0,
+  fuse: false, supply: 3, windows: [], checked: 0,
 });
 export const HOUSE_POINTS: QuestPoint[] = [
-  { id: 'houseNote', x: -4, y: 4.9, z: 4.5, label: '守夜须知' },
-  { id: 'exorcise', x: 2, y: 1.1, z: -6.6, label: '地下室驱魔节点' },
-  { id: 'houseGate', x: 0, y: 5.1, z: 15.4, label: '前院铁门' },
-  { id: 'fakeDoor', x: -7, y: 5.1, z: 1, label: '客厅门' },
+  { id: 'houseNote', x: 0, y: 4.9, z: -4.2, label: '玄关守夜须知' },
+  { id: 'exorcise', x: -5.2, y: 4.9, z: -4.6, label: '客厅驱魔石雕祭坛' },
+  { id: 'houseGate', x: 0, y: 5.1, z: -20.5, label: '前院铁门刷卡密码锁' },
+  { id: 'fakeDoor', x: 0, y: 5.1, z: -5.9, label: '玄关锁死大门' },
+  { id: 'monitor', x: -6, y: 5.3, z: 5.5, label: '书房CCTV监控台' },
+  { id: 'radio', x: -7.4, y: 5.2, z: 4.3, label: '书房收音机' },
+  { id: 'supply', x: 6.2, y: 5.3, z: 3.3, label: '厨房蜡烛符咒盒' },
+  { id: 'fuse', x: 0.4, y: 1.5, z: 0.6, label: 'B1总电箱备用保险丝' },
+  { id: 'daughter', x: -6, y: 9.0, z: -3.4, label: '女儿卧室安抚检查' },
+  { id: 'win0', x: -6, y: 6.0, z: 5.9, label: '书房窗' },
+  { id: 'win1', x: -5.2, y: 6.0, z: -5.9, label: '客厅窗' },
+  { id: 'win2', x: -6, y: 10.0, z: -5.9, label: '女儿卧室加固窗' },
 ];
-export const HOUSE_CLOCK = ['23:00', '00:00', '01:00', '02:00', '03:00', '04:00'];
+export const HOUSE_CLOCK = ['00:00', '01:00', '02:00', '03:00', '04:00', '05:00', '06:00'];
 export function houseObjective(q: HouseQuest): string {
   if (q.gateOpen) return '守夜 · 铁门已开';
-  if (q.stage >= 4 && q.exorcised) return '守夜 04:00 · 冲前院铁门长按推开';
-  if (q.stage >= 4) return '守夜 04:00 · 去地下室完成驱魔节点';
-  return `守夜 ${HOUSE_CLOCK[q.stage]} · 撑过这一小时（理智 ${Math.round(q.sanity)}）${q.exorcised ? ' · 驱魔已完成' : ' · 可去地下室驱魔'}`;
+  if (q.stage >= 6 && q.exorcised) return '守夜 06:00 · 冲前院铁门长按推开';
+  if (q.stage >= 6) return '守夜 06:00 · 去地下室完成驱魔节点';
+  return `守夜 ${HOUSE_CLOCK[q.stage]} · 撑过这一小时（理智 ${Math.round(q.sanity)}）${q.exorcised ? ' · 驱魔已完成' : q.fuse ? ' · 去客厅祭坛驱魔' : ' · B1拿保险丝'}`;
 }
 export function houseJournal(q: HouseQuest): JournalEntry[] {
   const out: JournalEntry[] = [{
     id: 'houseNote', title: '守夜须知',
-    text: '撑到 04:00。她会敲门、学人影、让灯闪——多半是假的。\n真威胁有心跳和脚步声；对假象互动会掉理智。\n地下室祭台可驱魔，完成后 04:00 前院铁门解锁。',
+    text: '00:00 守到 06:00。她会敲门、学人影、让灯闪——多半是假的，去书房看监控能辨真假。\n真威胁有心跳和脚步声；对假象互动会掉理智，厨房有符咒蜡烛补给。\n女儿卧室要时常安抚检查，但别久留。B1 总电箱拿备用保险丝，装上才能在客厅祭坛驱魔，06:00 前院铁门解锁。',
   }];
-  if (q.exorcised) out.push({ id: 'exorcise', title: '驱魔节点', text: '祭台冷火已燃。撑到 04:00，冲前院铁门。' });
+  if (q.exorcised) out.push({ id: 'exorcise', title: '驱魔节点', text: '祭台冷火已燃。撑到 06:00，冲前院铁门。' });
   return out;
 }

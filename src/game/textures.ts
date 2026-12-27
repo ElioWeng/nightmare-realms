@@ -1567,6 +1567,55 @@ export function createMaterials(mapId: MapId = 'castle'): CastleMaterials {
       ceiling: std(pbrSet('ceiling'), 10, 7, { color: 0x84887e, roughness: 0.95, metalness: 0 }), // 水泥天花板
     };
   }
+  if (mapId === 'house') {
+    // SHE MUST LIVE 旧宅：斑驳墙纸剥落灰泥/做旧木地板/磨损老家具/褪色织物
+    // 木质允许覆盖冷灰限制（Ma 定），但整体压暗去饱和、无暖黄温馨感
+    const wallSet = pbrSet('plaster');
+    const woodSet = pbrSet('wood');
+    const carpetSet = pbrSet('carpet');
+    const ironSet = pbrSet('rust');
+    const bookSet = books();
+    return {
+      stone: std(pbrSet('bricks'), 3, 1.4, { color: 0x7e7a72, roughness: 0.95 }), // 前院围墙/壁炉砖
+      plaster: std(wallSet, 2.2, 1.1, { color: 0x8f867a, roughness: 0.96, normalScale: new THREE.Vector2(1.15, 1.15) }), // 斑驳墙纸+剥落灰泥
+      floor: std(woodSet, 5, 4, { color: 0x77685a, roughness: 0.52, envMapIntensity: 1.05 }), // 做旧木地板：潮湿污渍处微反光
+      darkWood: std(woodSet, 1, 1, { color: 0x6d5f4f, roughness: 0.88 }), // 磨损老家具
+      carpet: std(carpetSet, 2, 3, { color: 0x5f5650, roughness: 1 }), // 褪色织物地毯
+      iron: std(ironSet, 1, 1, { metalness: 0.45, roughness: 0.8, envMapIntensity: 0.8 }),
+      books: std(bookSet, 1, 1, { color: 0x8d8474 }),
+      brass: new THREE.MeshStandardMaterial({ color: 0x77653a, metalness: 0.75, roughness: 0.55, envMapIntensity: 0.9 }),
+      candleWax: new THREE.MeshStandardMaterial({
+        color: 0xd8d2c2, roughness: 0.45, emissive: 0xcfd8dc, emissiveIntensity: 0.5,
+      }), // 实用光灯罩/蜡烛冷白
+      clothWhite: new THREE.MeshStandardMaterial({ color: 0x767065, roughness: 1 }), // 窗帘床单发灰褶皱
+      portraits: [11, 22, 33].map(
+        (sd) => new THREE.MeshStandardMaterial({ map: portrait(sd), color: 0x8a8578, roughness: 0.9 }),
+      ),
+      stainedGlass: (() => {
+        const tex = frostedGlass();
+        return new THREE.MeshStandardMaterial({
+          map: tex, emissiveMap: tex, emissive: 0x8fa8bc, emissiveIntensity: 0.2,
+          roughness: 0.25, metalness: 0.1, envMapIntensity: 1.4, // 窗玻璃反射
+        });
+      })(),
+      paper: new THREE.MeshStandardMaterial({ map: notePaper(), roughness: 0.92, side: THREE.DoubleSide }),
+      banner: new THREE.MeshStandardMaterial({ map: bannerCloth(), color: 0x8a8478, roughness: 0.95, side: THREE.DoubleSide }),
+      cobweb: new THREE.MeshStandardMaterial({
+        map: cobwebTex(), transparent: true, opacity: 0.9, roughness: 1,
+        side: THREE.DoubleSide, depthWrite: false,
+      }),
+      stain: new THREE.MeshStandardMaterial({
+        map: stainTex(true), transparent: true, roughness: 1, depthWrite: false,
+        polygonOffset: true, polygonOffsetFactor: -2,
+      }),
+      vine: new THREE.MeshStandardMaterial({
+        map: vineTex(true), transparent: true, alphaTest: 0.18, roughness: 1,
+        side: THREE.DoubleSide,
+      }),
+      wallLower: std(woodSet, 3, 0.7, { color: 0x5d5145, roughness: 0.9 }), // 木质墙裙/踢脚
+      ceiling: std(wallSet, 6, 4, { color: 0x6b655c, roughness: 0.97 }), // 灰泥天花水渍
+    };
+  }
   // 写实化：CC0 真实 PBR（中世纪石墙/剥落灰泥/旧木板地/暗红织毯/重锈铁）
   const stone = pbrSet('bricks');
   const plasterSet = pbrSet('plaster');

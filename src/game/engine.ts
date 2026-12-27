@@ -1103,7 +1103,7 @@ export class Game {
     const th = this.theme;
     const ghostTxt = `${this.ghosts.length} 只女鬼正在${MAPS[this.mapId].name}里飘荡`;
     const questTxt = this.mapId === 'house'
-      ? '旧宅守夜：撑到 04:00，辨别真假幻觉，去地下室完成驱魔，再冲前院铁门'
+      ? '旧宅守夜：00:00 撑到 06:00，书房监控辨真假，B1 拿保险丝，客厅祭坛驱魔，再冲前院铁门'
       : this.mapId === 'castle'
       ? '仪式献祭驱魔：去宴会大厅祭坛读石碑，辨认四件真遗物，逐件搬回祭坛点火净化，封印解除后冲外庭中央铁门'
       : '电力恢复与急救撤离：先去 1F 导诊台看疏散指引，恢复电力、取院长工牌与主控芯片，启动疏散程序后冲后院救护车铁门';
@@ -2232,6 +2232,7 @@ export class Game {
       && target.d < (ward?.d ?? 99) + 0.6; // 关着的门挡路时先开门，别被旁边衣柜抢交互
     // currentInteractable 已取最近者：target 是 puzzle 点（501锁具等）时不被门抢
     if (!doorPriority && ward && ward.kind === 'wardrobe' && (!target || target.kind === 'door' || ward.d <= target.d + 0.25)) {
+      if (this.castle.wardrobes[ward.id]?.kind === 'bed') { this.toggleHide(); return; }
       const wardOpen = this.wardrobeState.get(ward.id)?.open;
       const keyInWard = this.castle.keys.find((k) => k.inWardrobe === ward.id && !k.taken);
       if (wardOpen && keyInWard && this.wardrobeOpen(ward.id)) {
@@ -2525,6 +2526,8 @@ export class Game {
   hospQ = emptyHospitalQuest();
   houseQ = emptyHouseQuest();
   private houseEventT = 18;
+  private houseCampT = 0; // 女儿卧室久留计时（不可无限挂机）
+  private houseFigure: THREE.Group | null = null; // 假人影实体
   private questPropGroups = new Map<string, THREE.Group>();
   private altarFlames: THREE.Mesh[] = [];
 
@@ -2599,10 +2602,32 @@ export class Game {
         }
       });
     } else if (this.mapId === 'house') {
-      mk('houseNote', -4, 4.75, 4.5, (g) => {
+      mk('houseNote', 0, 4.85, -4.2, (g) => {
         const paper = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.03, 0.3),
           new THREE.MeshStandardMaterial({ color: 0xcac4b2, roughness: 0.9 }));
         g.add(paper);
+      });
+      mk('fuseItem', 0.4, 1.65, 0.28, (g) => { // B1 总电箱备用保险丝
+        const body = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.3, 8), rust);
+        body.rotation.z = Math.PI / 2; g.add(body);
+        const glow = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 8),
+          new THREE.MeshBasicMaterial({ color: 0x9fd4e8 }));
+        glow.position.y = 0.12; g.add(glow);
+      });
+      // 假人影实体：黑色剪影（长裙+长发），幻觉 figure 时显形于走廊/玄关
+      mk('houseFigure', 0, 4, -5.6, (g) => {
+        const dark = new THREE.MeshStandardMaterial({ color: 0x05070a, roughness: 1 });
+        const skirt = new THREE.Mesh(new THREE.ConeGeometry(0.42, 1.55, 10), dark);
+        skirt.position.y = 0.78; g.add(skirt);
+        const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.26, 0.62, 8), dark);
+        torso.position.y = 1.72; g.add(torso);
+        const head = new THREE.Mesh(new THREE.SphereGeometry(0.17, 10, 10),
+          new THREE.MeshStandardMaterial({ color: 0x9aa0a2, roughness: 0.9 }));
+        head.position.y = 2.18; g.add(head);
+        const hair = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.95, 0.1), dark);
+        hair.position.set(0, 1.85, 0.14); g.add(hair);
+        g.visible = false;
+        this.houseFigure = g;
       });
     } else {
       const steel = new THREE.MeshStandardMaterial({ color: 0x4c565e, roughness: 0.55, metalness: 0.65 });
@@ -2642,6 +2667,24 @@ export class Game {
         if (g) g.visible = !q.taken.includes(idx) && !q.purified.includes(idx);
       }
       this.altarFlames.forEach((fl, i) => { fl.visible = i < q.purified.length; });
+      this.allGhosts.forEach((g, i) => {
+        g.rig.group.visible = i < this.ghosts.length && this.ghostActive();
+      });
+    } else if (this.mapId === 'house') {
+      const q = this.houseQ;
+      const fuse = this.questPropGroups.get('fuseItem');
+      if (fuse) fuse.visible = !q.fuse;
+      // 窗扇升降（门窗状态同步）
+      for (const w of this.castle.houseWindows ?? []) {
+        w.sash.position.y = w.baseY + (q.windows.includes(w.id) ? 0.72 : 0);
+      }
+      // 假人影实体显形位置随事件轮换
+      if (this.houseFigure) {
+        const spots: [number, number, number][] = [[0, 4, -5.55], [6.8, 8, -0.85], [-2.9, 4, 5.5]];
+        const [fx, fy, fz] = spots[q.events % spots.length];
+        this.houseFigure.position.set(fx, fy, fz);
+        this.houseFigure.visible = q.illusion === 'figure';
+      }
       this.allGhosts.forEach((g, i) => {
         g.rig.group.visible = i < this.ghosts.length && this.ghostActive();
       });
@@ -2685,11 +2728,21 @@ export class Game {
     if (this.mapId === 'house') {
       const q = this.houseQ;
       if (id === 'houseNote') return '阅读守夜须知';
-      if (id === 'exorcise') return q.exorcised ? '驱魔节点已完成——撑到 04:00 冲前院铁门' : '长按交互驱魔（5 秒，她不会停）';
-      if (id === 'houseGate') return q.stage >= 4 && q.exorcised
-        ? `长按交互推开前院铁门（${Math.round(q.gateProgress * 100)}%）`
-        : '前院铁门锁死——撑到 04:00 并完成地下室驱魔';
-      if (id === 'fakeDoor') return q.illusion === 'knock' ? '门外有人敲门……开吗？（可能是假的）' : '客厅门';
+      if (id === 'exorcise') return q.exorcised ? '驱魔完成——撑到 06:00 冲前院铁门'
+        : q.fuse ? '长按交互驱魔（5 秒，她不会停）' : '驱魔石雕祭坛没电——先去 B1 总电箱拿备用保险丝';
+      if (id === 'houseGate') return q.stage >= 6 && q.exorcised
+        ? `刷卡密码锁已开——长按交互推开前院铁门（${Math.round(q.gateProgress * 100)}%）`
+        : '前院铁门刷卡密码锁死——撑到 06:00 并完成客厅驱魔';
+      if (id === 'fakeDoor') return q.illusion === 'knock' ? '大门外有人敲门……开吗？（可能是假的）' : '玄关大门锁死了';
+      if (id === 'monitor') return '查看 CCTV 监控（辨别真假幻觉）';
+      if (id === 'radio') return '听收音机（杂音里分辨她的动静）';
+      if (id === 'supply') return q.supply > 0 ? `用蜡烛符咒补给（剩 ${q.supply} 次，理智 +22）` : '蜡烛符咒盒空了';
+      if (id === 'fuse') return q.fuse ? '备用保险丝已拿' : '拿备用保险丝（B1 总电箱）';
+      if (id === 'daughter') return '安抚检查女儿（理智 +10，别久留）';
+      if (id.startsWith('win')) {
+        const wid = Number(id.slice(3));
+        return q.windows.includes(wid) ? '交互关窗（冷风灌进来，理智在掉）' : '交互开窗';
+      }
       return '';
     }
     const q = this.hospQ;
@@ -2731,13 +2784,59 @@ export class Game {
     };
     if (this.mapId === 'house') {
       const q = this.houseQ;
-      if (id === 'houseNote') { read('守夜须知', '撑到 04:00。敲门、人影、灯闪多半是假的——对假象互动掉理智。真威胁有心跳脚步。地下室祭台驱魔，04:00 前院铁门解锁。'); changed = true; }
+      if (id === 'houseNote') { read('守夜须知', '00:00 守到 06:00。敲门、人影、灯闪、窗自己开——多半是假的，去书房看 CCTV 能辨真假。\n真威胁有心跳和脚步声；对假象互动掉理智，厨房蜡烛符咒盒可补。\n女儿卧室时常安抚检查，别久留。B1 总电箱拿备用保险丝，客厅石雕祭坛驱魔，06:00 前院铁门刷卡密码锁开。'); changed = true; }
       else if (id === 'fakeDoor') {
         if (q.illusion === 'knock') {
           q.illusion = ''; q.sanity = Math.max(0, q.sanity - 12);
           this.showMessage('门外什么都没有——假敲门，理智 -12');
           changed = true;
-        } else this.showMessage('门外安静得不正常');
+        } else this.showMessage('大门锁死了，门外安静得不正常');
+      } else if (id === 'monitor') {
+        if (q.illusion) {
+          const names: Record<string, string> = { knock: '敲门', figure: '人影', lamp: '灯闪', window: '窗户异常' };
+          this.showMessage(`监控里什么都没有——刚才的${names[q.illusion] ?? '异常'}是假的，理智 +6`);
+          q.illusion = ''; q.sanity = Math.min(100, q.sanity + 6);
+        } else {
+          const near = this.ghosts.some((g) => g.pos.distanceTo(this.player) < 9);
+          this.showMessage(near ? '监控雪花里有个影子在动——她就在附近！' : '监控里各房间空无一人……暂时');
+          q.sanity = Math.min(100, q.sanity + 3);
+        }
+        changed = true;
+      } else if (id === 'radio') {
+        const near = this.ghosts.some((g) => g.pos.distanceTo(this.player) < 11);
+        this.audio.lockedDoor();
+        this.showMessage(near ? '收音机杂音突然尖啸——她离得很近' : '只有电流杂音和远处钟声');
+        if (!near) { q.sanity = Math.min(100, q.sanity + 4); changed = true; }
+      } else if (id === 'supply' && q.supply > 0) {
+        q.supply--; q.sanity = Math.min(100, q.sanity + 22);
+        this.audio.pickup();
+        this.showMessage(`点上蜡烛贴好符咒，理智 +22（补给剩 ${q.supply} 次）`);
+        changed = true;
+      } else if (id === 'fuse' && !q.fuse) {
+        q.fuse = true; changed = true; this.audio.pickup();
+        this.showMessage('拿到备用保险丝——回客厅石雕祭坛长按驱魔');
+      } else if (id === 'daughter') {
+        q.checked++; q.sanity = Math.min(100, q.sanity + 10);
+        this.houseCampT = 0;
+        this.showMessage(q.illusion === 'figure'
+          ? '床边的人影散了——是幻觉。呼吸平稳，理智 +10'
+          : '呼吸平稳，额头还是烫。理智 +10——别久留，她会找过来');
+        if (q.illusion === 'figure') q.illusion = '';
+        changed = true;
+      } else if (id.startsWith('win')) {
+        const wid = Number(id.slice(3));
+        if (q.windows.includes(wid)) {
+          q.windows = q.windows.filter((w) => w !== wid);
+          this.showMessage('窗关上了，冷风停了');
+          if (q.illusion === 'window') { q.illusion = ''; q.sanity = Math.min(100, q.sanity + 5); }
+        } else {
+          q.windows.push(wid);
+          this.showMessage('窗推开了——夜风灌进来，理智在慢慢掉');
+        }
+        this.audio.wardrobe(q.windows.includes(wid));
+        changed = true;
+      } else if (id === 'exorcise' || id === 'houseGate') {
+        this.showMessage(this.questPrompt(id));
       }
       if (changed) { this.applyQuestVisuals(); if (this.netRole === 'host') this.cb.onPuzzleSync?.(); this.pushHud(); }
       return changed;
@@ -2876,11 +2975,11 @@ export class Game {
       } else this.questHoldT = 0;
     } else if (this.mapId === 'house') {
       const q = this.houseQ;
-      if ((this.netRole as string) !== 'guest' && q.stage < 4) {
+      if ((this.netRole as string) !== 'guest' && q.stage < 6) {
         q.stageT += dt;
-        if (q.stageT >= 60) {
+        if (q.stageT >= 45) {
           q.stageT = 0; q.stage++;
-          this.showMessage(q.stage >= 4 ? '04:00——天快亮了！完成驱魔后冲前院铁门' : `钟声敲过——现在是 ${['23:00','00:00','01:00','02:00','03:00','04:00'][q.stage]}，她更近了`);
+          this.showMessage(q.stage >= 6 ? '06:00——天亮了！完成驱魔后冲前院铁门' : `座钟敲过——现在是 ${['00:00','01:00','02:00','03:00','04:00','05:00','06:00'][q.stage]}，她更近了`);
           this.audio.thunder(true);
           if (this.netRole === 'host') this.cb.onPuzzleSync?.();
           this.pushHud();
@@ -2890,26 +2989,45 @@ export class Game {
         if (this.houseEventT <= 0) {
           this.houseEventT = Math.max(9, 26 - q.stage * 4) + Math.random() * 10;
           q.events++;
-          const kind = ['knock', 'figure', 'lamp'][q.events % 3];
+          const kind = ['knock', 'figure', 'lamp', 'window'][q.events % 4];
           q.illusion = kind;
-          if (kind === 'knock') { this.audio.lockedDoor(); this.showMessage('笃、笃、笃——客厅门外有人敲门（真假难辨）'); }
-          else if (kind === 'figure') { this.showMessage('走廊尽头站着一个人影……一眨眼又没了'); }
-          else { this.candleDim = Math.max(this.candleDim, 0.55); this.showMessage('灯光毫无征兆地闪了几下'); }
+          if (kind === 'knock') { this.audio.lockedDoor(); this.showMessage('笃、笃、笃——玄关大门外有人敲门（真假难辨）'); }
+          else if (kind === 'figure') { this.showMessage('那边站着一个人影……别眨眼（去书房监控辨真假）'); }
+          else if (kind === 'window') {
+            const wid = q.events % 3;
+            if (!q.windows.includes(wid)) q.windows.push(wid);
+            this.showMessage('楼上/楼下传来窗户自己滑开的声音，冷风灌进来');
+          }
+          else { this.candleDim = Math.max(this.candleDim, 0.55); this.showMessage('吊灯毫无征兆地闪了几下'); }
+          this.applyQuestVisuals();
           if (this.netRole === 'host') this.cb.onPuzzleSync?.();
           this.pushHud();
         }
+        if (q.windows.length) q.sanity = Math.max(0, q.sanity - dt * 0.55 * q.windows.length);
+        const inDaughter = this.player.y > 6 && this.player.x < -3.2 && this.player.z < -1.75;
+        if (inDaughter) {
+          this.houseCampT += dt;
+          if (this.houseCampT > 45) { // 不可无限安全挂机：久留掉理智并引她过来
+            q.sanity = Math.max(0, q.sanity - dt * 1.6);
+            if (this.houseCampT > 60) {
+              this.houseCampT = 30;
+              this.showMessage('她在门外停住了——女儿房不能久留，快走');
+              for (const g of this.ghosts) { g.alert = Math.max(g.alert, 0.85); g.lastKnown.copy(this.player); if (g.state === 'patrol') this.setMonsterState(g, 'alert'); this.pathTo(g, this.player.clone()); }
+            }
+          }
+        } else this.houseCampT = Math.max(0, this.houseCampT - dt * 2);
         if (q.sanity <= 0) { q.sanity = 35; this.showMessage('理智崩溃——她贴着耳边笑了一声，理智恢复少许'); for (const g of this.ghosts) { g.alert = 1; g.lastKnown.copy(this.player); if (g.state === 'patrol') this.setMonsterState(g, 'alert'); this.pathTo(g, this.player.clone()); } }
       }
-      if (!q.exorcised && anyHoldNear(2, 0, -6.6, 2.6)) {
+      if (!q.exorcised && q.fuse && anyHoldNear(-5.2, 4, -4.9, 2.6)) {
         this.questHoldT += dt;
         if (this.questHoldT >= 5) {
           this.questHoldT = 0; q.exorcised = true;
-          this.showMessage('驱魔完成！祭台冷火燃起——撑到 04:00 冲前院铁门，她狂暴了');
+          this.showMessage('驱魔完成！石雕祭坛冷火燃起——撑到 06:00 冲前院铁门，她狂暴了');
           this.alarmT = Math.max(this.alarmT, 40);
           if (this.netRole === 'host') this.cb.onPuzzleSync?.();
           this.pushHud();
         }
-      } else if (q.stage >= 4 && q.exorcised && !q.gateOpen && anyHoldNear(0, 4, 15.4, 3)) {
+      } else if (q.stage >= 6 && q.exorcised && !q.gateOpen && anyHoldNear(0, 4, -20.5, 3.2)) {
         q.gateProgress = Math.min(1, q.gateProgress + dt / 4);
         if (q.gateProgress >= 1) {
           q.gateOpen = true;
@@ -3638,9 +3756,11 @@ export class Game {
       this.audio.wardrobe(false);
       this.showMessage(this.sawEnterWardrobe
         ? '它看见你躲进来了！挠门时点屏幕冲出去！'
-        : this.mapId === 'hospital'
-          ? '屏住呼吸……透过百叶缝观察'
-          : '屏住呼吸……透过门缝观察');
+        : w.kind === 'bed'
+          ? '屏住呼吸……贴着地板看她的脚'
+          : this.mapId === 'hospital'
+            ? '屏住呼吸……透过百叶缝观察'
+            : '屏住呼吸……透过门缝观察');
       this.pushHud();
       return true;
     }
@@ -3663,7 +3783,7 @@ export class Game {
       this.vy = 0;
       this.grounded = true;
       this.audio.wardrobe(true);
-      this.showMessage(escaped ? '冲出来了！她扑空了——快跑！' : `你悄悄钻出${this.theme.hideName}`);
+      this.showMessage(escaped ? '冲出来了！她扑空了——快跑！' : w.kind === 'bed' ? '你悄悄钻出床底/暗角' : `你悄悄钻出${this.theme.hideName}`);
       this.pushHud();
       return;
     }
@@ -3769,7 +3889,7 @@ export class Game {
     const [spawnX, spawnDz] = spawnOffsets[this.spawnIndex] ?? [0, 0];
     // 新古堡出生在城堡外前庭（0,0,22.6），面朝北仰视城堡，过吊桥从半升铁栅下进正门大厅
     // 医院出生在 1F 正门大厅（0,0,11.5），面朝北向大厅/走廊，急诊大门在身后南墙
-    if (this.mapId === 'house') this.player.set(spawnX, 4, 4.5 + spawnDz); // 旧宅1F客厅守夜
+    if (this.mapId === 'house') this.player.set(spawnX * 0.4, 4, -4.6 + spawnDz * 0.4); // 旧宅玄关守夜
     else this.player.set(spawnX, 0, this.mapId === 'castle' ? CASTLE_NEW.spawn.z + spawnDz
       : this.mapId === 'school' ? 6.5 + spawnDz : 11.5 + spawnDz);
     this.yaw = 0;
@@ -3983,7 +4103,7 @@ export class Game {
       return;
     }
     if (this.hiddenIn) {
-      this.prompt = `点一下屏幕离开${this.theme.hideName}`;
+      this.prompt = this.hiddenIn.kind === 'bed' ? '点一下屏幕钻出床底/暗角' : `点一下屏幕离开${this.theme.hideName}`;
       this.promptAction = '';
       return;
     }
@@ -4001,6 +4121,11 @@ export class Game {
     const doorPriority = other?.kind === 'roomdoor' && !this.roomDoorOpen(other.id)
       && other.d < (ward?.d ?? 99) + 0.6;
     if (!doorPriority && ward && ward.kind === 'wardrobe' && (!other || other.kind === 'door' || ward.d <= other.d + 0.25)) {
+      if (this.castle.wardrobes[ward.id]?.kind === 'bed') {
+        this.promptAction = 'interact';
+        this.prompt = '点按床底/暗角躲藏';
+        return;
+      }
       const open = this.wardrobeState.get(ward.id)?.open ?? false;
       const keyIn = this.castle.keys.find((k) => k.inWardrobe === ward.id && !k.taken);
       this.promptAction = 'interact';
@@ -4636,8 +4761,8 @@ export class Game {
           this.player.x = clamp(this.player.x, -HOSPITAL.halfW + 0.61, HOSPITAL.halfW - 0.61);
           this.player.z = clamp(this.player.z, -HOSPITAL.halfD + 0.61, HOSPITAL.halfD - 0.61);
         } else if (this.mapId === 'house') {
-          this.player.x = clamp(this.player.x, -11.39, 11.39);
-          this.player.z = clamp(this.player.z, -7.39, 15.39);
+          this.player.x = clamp(this.player.x, -7.39, 7.39);
+          this.player.z = clamp(this.player.z, -20.64, 5.64);
         } else if (this.mapId === 'school') {
           // 学校含操场 z[-19,56]，铁门外撤离区到 58.5（旧代码误用古堡钳制把人拉回 z=23.39）
           this.player.x = clamp(this.player.x, -29.39, 29.39);
@@ -4763,6 +4888,10 @@ export class Game {
       this.pressure = clamp(this.pressure + dt * 0.035, 0, 1);
     } else {
       this.pressure = clamp(this.pressure - dt * 0.09, 0, 1);
+      if (this.mapId === 'house') { // 理智下降：镜头晃动+边缘暗化失焦（pressure 驱动暗角/呼吸晃）
+        const low = clamp((55 - this.houseQ.sanity) / 55, 0, 1);
+        this.pressure = Math.max(this.pressure, low * 0.85);
+      }
     }
     // 随机环境事件：25-50s 一次，不造成伤害
     this.eventTimer -= dt;
@@ -5880,7 +6009,7 @@ export class Game {
     const bobAmp = 1 - this.crouchBlend * 0.55; // 蹲行晃动更小
     const bobY = moving && !this.hiddenIn && this.grounded ? Math.sin(this.bobPhase * 2) * 0.035 * bobAmp : 0;
     const bobX = moving && !this.hiddenIn && this.grounded ? Math.cos(this.bobPhase) * 0.02 * bobAmp : 0;
-    const eyeTarget = this.player.y + lerp(EYE, 0.95, this.crouchBlend) + bobY - this.landDip;
+    const eyeTarget = this.hiddenIn?.kind === 'bed' ? this.player.y + 0.38 : this.player.y + lerp(EYE, 0.95, this.crouchBlend) + bobY - this.landDip;
     if (this.camY < 0 || !this.grounded || this.hiddenIn) this.camY = eyeTarget;
     else this.camY = lerp(this.camY, eyeTarget, Math.min(1, dt * 16));
     if (Math.abs(this.camY - eyeTarget) < 0.004) this.camY = eyeTarget;

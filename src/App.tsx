@@ -1617,7 +1617,7 @@ export default function App() {
             </div>
             )}
             <div className="glass-soft shrink-0 whitespace-nowrap rounded-full px-2.5 py-1.5 text-sm tracking-widest sm:px-3">
-              {hud.floor}F
+              {mapId === 'house' ? ['B1', '1F', '2F'][hud.floor - 1] ?? `${hud.floor}F` : `${hud.floor}F`}
             </div>
             <div className="glass-soft shrink-0 whitespace-nowrap rounded-full px-2.5 py-1.5 text-sm tabular-nums text-white/80 sm:px-3">
               {formatTime(hud.elapsed)}

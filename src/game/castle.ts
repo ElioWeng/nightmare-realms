@@ -37,6 +37,7 @@ export interface Wardrobe {
   doorL: THREE.Object3D; doorR: THREE.Object3D; // 铰链枢轴组（开柜动画旋转）
   keySpot: THREE.Vector3; // 柜内搁板面世界坐标（藏钥匙用）
   facing: THREE.Vector3;
+  kind?: 'wardrobe' | 'bed'; // bed=床底躲藏（旧宅），复用躲藏公平规则
 }
 export interface Waypoint { x: number; y: number; z: number; floor: number }
 
@@ -102,6 +103,7 @@ export interface CastleData {
   puzzle?: PuzzleData; // 学校 5 节点解谜（仅学校图）
   fxGroup?: THREE.Group; // 重画质效果组（湿反光条/体积光/暖窗光）：低/中档整组关保帧率
   rain?: THREE.Points; // 学校室外雨丝（engine 下落动画+画质分档减量）
+  houseWindows?: { id: number; sash: THREE.Group; baseY: number }[]; // 旧宅可开关窗扇
 }
 
 /** 学校解谜交互点（engine 状态机按 id 推进） */

@@ -1168,6 +1168,10 @@ export function buildSchool(b: Builder): CastleData {
       shoe: part('shoe', new THREE.BoxGeometry(0.095, 0.06, 0.25), 0.8),
       scarf: part('scarf', new THREE.BoxGeometry(0.13, 0.2, 0.03)),
       book: part('book', new THREE.BoxGeometry(0.24, 0.025, 0.32), 0.98),
+      backpack: part('backpack', capsule(0.13), 0.96),
+      bottle: part('bottle', new THREE.CylinderGeometry(0.032, 0.034, 0.19, 8), 0.35),
+      bun: part('bun', new THREE.SphereGeometry(1, 8, 6), 0.96),
+      stripe: part('stripe', new THREE.BoxGeometry(0.3, 0.045, 0.02), 0.9),
     };
     const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
     const hsh = (i: number, k: number) => {
@@ -1253,10 +1257,37 @@ export function buildSchool(b: Builder): CastleData {
           new THREE.Euler(0, (hsh(idx, 17 + sd) - 0.5) * 0.3, 0), V(1, 1, 1)),
           pick([0x1b1b1e, 0x6f6f6a, 0x2a2d33], hsh(idx, 19 + sd)));
       }
+      if (hsh(idx, 25) < 0.62) { // 书包挂椅背/放脚边
+        const onChair = hsh(idx, 26) < 0.55;
+        put(P.backpack, at(
+          V((hsh(idx, 27) - 0.5) * 0.14, onChair ? 0.52 : 0.17, onChair ? 0.3 : 0.34),
+          new THREE.Euler(onChair ? 0.12 : 0.5, (hsh(idx, 28) - 0.5) * 0.7, 0),
+          V(1.05, 1.25, 0.62)),
+          pick([0x2e3444, 0x3d3238, 0x27383a, 0x40392c, 0x33262e], hsh(idx, 29)));
+      }
+      if (hsh(idx, 30) < 0.4) { // 桌面水杯
+        put(P.bottle, at(V(0.24 + hsh(idx, 31) * 0.08, 0.87, -seat.pull + 0.12),
+          new THREE.Euler(0, 0, 0), V(1, 1, 1)),
+          pick([0x5d6d74, 0x74655a, 0x4c5a68], hsh(idx, 32)));
+      }
+      if (hsh(idx, 33) < 0.3) { // 发髻
+        put(P.bun, at(headC.clone().add(V(0, 0.1, 0.085)), headEul,
+          V(0.052, 0.052, 0.052).multiplyScalar(s)), hairC);
+      }
+      { // 校服胸前反光条纹
+        const st = shoulder.clone().add(V(0, -0.16, -0.165));
+        put(P.stripe, at(st, new THREE.Euler(-lean, 0, 0), V(1, 1, 1)),
+          new THREE.Color(0x8b939c));
+      }
       if (hsh(idx, 21) < 0.72) { // 桌面课本/练习册
         put(P.book, at(V((hsh(idx, 22) - 0.5) * 0.3, 0.785, -seat.pull + 0.04),
           new THREE.Euler(0, (hsh(idx, 23) - 0.5) * 0.5, 0), V(1, 1, 1)),
           pick([0x8b8d84, 0x6d7683, 0x7d6f63, 0x5f6d66], hsh(idx, 24)));
+      }
+      if (hsh(idx, 34) < 0.45) { // 第二本叠放/摊开
+        put(P.book, at(V((hsh(idx, 35) - 0.5) * 0.26, 0.8, -seat.pull + 0.02),
+          new THREE.Euler(0, (hsh(idx, 36) - 0.5) * 0.9, 0), V(0.92, 0.8, 0.92)),
+          pick([0x74655a, 0x5d6d74, 0x8b8d84], hsh(idx, 37)));
       }
     });
     for (const p of parts.values()) {

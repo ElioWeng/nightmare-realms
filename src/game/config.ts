@@ -30,7 +30,7 @@ export const MODEL_CONFIG: { monsterUrl: string; props: PropModelConfig[] } = {
 };
 
 /** 构建版本号：与 public/sw.js VERSION 同步 bump，主页可见，方便确认真机拿到新版 */
-export const BUILD_VERSION = 'v20';
+export const BUILD_VERSION = 'v21';
 
 /** 古堡尺寸常量（单位：米） */
 export const CASTLE = {

@@ -100,6 +100,9 @@ export function applyRealismPass(data: CastleData, mapId: MapId) {
         c.roughnessMap = grime;
       }
       // 金属/湿面多反射,织物/纸面少反射:手电照上去有材质差异
+      if (c.transparent && c.opacity < 0.92) { // 玻璃/镜面:环境反射拉满,手电扫过有真实高光
+        c.envMapIntensity = 1.8; c.roughness = Math.min(c.roughness, 0.12);
+      }
       const metal = c.metalness ?? 0;
       c.envMapIntensity = metal > 0.4 ? 1.15 : c.roughness < 0.45 ? 0.85 : 0.5;
       if (c.roughness > 0.92 && metal < 0.1) c.roughness = 0.92;
@@ -223,7 +226,7 @@ export function applyRealismPass(data: CastleData, mapId: MapId) {
   const nearWall = (x: number, z: number) => data.colliders.some((c) => c.tag === 'wall'
     && x > c.minX - 0.85 && x < c.maxX + 0.85 && z > c.minZ - 0.85 && z < c.maxZ + 0.85);
   const spots: [number, number][] = [];
-  for (let i = 0; i < 2600 && spots.length < 300; i++) {
+  for (let i = 0; i < 2600 && spots.length < 520; i++) {
     const x = minX + rnd() * (maxX - minX), z = minZ + rnd() * (maxZ - minZ);
     if (free(x, z) && nearWall(x, z)) spots.push([x, z]);
   }
@@ -511,7 +514,306 @@ export function applyRealismPass(data: CastleData, mapId: MapId) {
     map: shadowTex, transparent: true, depthWrite: false, opacity: 0.32,
   }), 1);
 
-  group.userData.stats = { shadowCount, trimCount: trimGeos.length, pools: poolGeos.length, clutter: spots.length, archCount };
+
+  // 9) 写实天花板轮（Ma 12-28「直接修成最真实,修成你修不了的地步」）：
+  // 天花系统/尖拱梁架/墙砖勾缝/走廊扶手/海报画框/门五金/地毯/灭火器。
+  // 全部合并零碰撞,不挡门/楼梯/动线;程序生成无外部素材。
+  const posterTex = canvasTex(256, (g, s2) => {
+    g.fillStyle = '#9a9484'; g.fillRect(0, 0, s2, s2);
+    g.fillStyle = '#5d2e2a'; g.fillRect(0, 0, s2, 52);
+    g.fillStyle = 'rgba(235,230,218,0.85)';
+    for (let i = 0; i < 5; i++) g.fillRect(28 + i * 42, 18, 30, 16);
+    for (let y = 76; y < s2 - 24; y += 17) {
+      g.fillStyle = `rgba(52,50,46,${0.5 + rnd() * 0.3})`;
+      g.fillRect(24, y, s2 - 48 - rnd() * 70, 7);
+    }
+    for (let i = 0; i < 26; i++) {
+      const x = rnd() * s2, y = rnd() * s2, r = 8 + rnd() * 36;
+      const gr = g.createRadialGradient(x, y, 0, x, y, r);
+      gr.addColorStop(0, `rgba(70,60,44,${0.12 + rnd() * 0.2})`);
+      gr.addColorStop(1, 'rgba(70,60,44,0)');
+      g.fillStyle = gr; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();
+    }
+  });
+  const tileTex = canvasTex(256, (g, s2) => {
+    g.fillStyle = '#6d7472'; g.fillRect(0, 0, s2, s2);
+    const tw = 64, th = 32;
+    for (let y = 0; y < s2 / th; y++) for (let x = -1; x < s2 / tw + 1; x++) {
+      const ox = x * tw + (y % 2 ? tw / 2 : 0);
+      const v = 96 + Math.floor(rnd() * 26);
+      g.fillStyle = `rgb(${v - 8},${v + 4},${v})`;
+      g.fillRect(ox + 2, y * th + 2, tw - 4, th - 4);
+      g.fillStyle = 'rgba(220,228,226,0.18)';
+      g.fillRect(ox + 2, y * th + 2, tw - 4, 5);
+    }
+    for (let i = 0; i < 40; i++) {
+      g.fillStyle = `rgba(48,52,44,${0.1 + rnd() * 0.22})`;
+      g.beginPath(); g.arc(rnd() * s2, rnd() * s2, 3 + rnd() * 16, 0, 7); g.fill();
+    }
+  });
+  tileTex.repeat.set(3, 1.4);
+  const rugTex = canvasTex(256, (g, s2) => {
+    g.fillStyle = mapId === 'castle' ? '#3d2226' : '#33302e'; g.fillRect(0, 0, s2, s2);
+    g.strokeStyle = 'rgba(168,140,96,0.55)'; g.lineWidth = 5;
+    g.strokeRect(14, 14, s2 - 28, s2 - 28);
+    g.lineWidth = 2; g.strokeRect(30, 30, s2 - 60, s2 - 60);
+    g.save(); g.translate(s2 / 2, s2 / 2);
+    for (let i = 0; i < 4; i++) {
+      g.rotate(Math.PI / 2);
+      g.beginPath(); g.moveTo(0, -78); g.lineTo(26, -30); g.lineTo(0, 8); g.lineTo(-26, -30);
+      g.closePath(); g.stroke();
+    }
+    g.restore();
+    for (let i = 0; i < 2400; i++) {
+      g.fillStyle = `rgba(${20 + rnd() * 60},${18 + rnd() * 44},${16 + rnd() * 36},0.35)`;
+      g.fillRect(rnd() * s2, rnd() * s2, 2, 2);
+    }
+  });
+  const artTex = canvasTex(256, (g, s2) => {
+    const gr = g.createLinearGradient(0, 0, 0, s2);
+    gr.addColorStop(0, '#2c3134'); gr.addColorStop(0.62, '#4a4438'); gr.addColorStop(1, '#1e1c18');
+    g.fillStyle = gr; g.fillRect(0, 0, s2, s2);
+    g.fillStyle = 'rgba(196,186,158,0.7)';
+    g.beginPath(); g.arc(s2 * 0.72, s2 * 0.3, 17, 0, 7); g.fill();
+    g.fillStyle = '#17191b';
+    g.beginPath(); g.moveTo(0, s2); g.lineTo(s2 * 0.34, s2 * 0.52);
+    g.lineTo(s2 * 0.58, s2 * 0.78); g.lineTo(s2 * 0.8, s2 * 0.58); g.lineTo(s2, s2);
+    g.closePath(); g.fill();
+    for (let i = 0; i < 18; i++) {
+      g.fillStyle = `rgba(60,54,42,${0.14 + rnd() * 0.2})`;
+      g.beginPath(); g.arc(rnd() * s2, rnd() * s2, 6 + rnd() * 30, 0, 7); g.fill();
+    }
+  });
+  const ceilGridGeos: THREE.BufferGeometry[] = [];
+  const panelLitGeos: THREE.BufferGeometry[] = [];
+  const panelDeadGeos: THREE.BufferGeometry[] = [];
+  const beamGeos: THREE.BufferGeometry[] = [];
+  const archRibGeos: THREE.BufferGeometry[] = [];
+  const posterGeos: THREE.BufferGeometry[] = [];
+  const frameGeos: THREE.BufferGeometry[] = [];
+  const artGeos: THREE.BufferGeometry[] = [];
+  const tileBandGeos: THREE.BufferGeometry[] = [];
+  const railGeos: THREE.BufferGeometry[] = [];
+  const hardwareGeos: THREE.BufferGeometry[] = [];
+  const rugGeos: THREE.BufferGeometry[] = [];
+  const extinguisherGeos: THREE.BufferGeometry[] = [];
+  const shadeGeos: THREE.BufferGeometry[] = [];
+  const outdoorRe = /前院|操场|中庭|庭院|露台|天井|前庭|后院|屋顶|吊桥|阳台/;
+  const floorYOf = (room: { floor: number }) => room.floor * (mapId === 'castle' ? 5.4 : 4);
+  const ceilOf = (room: { floor: number }) => mapId === 'house'
+    ? room.floor * 4 + (room.floor === 0 ? 2.4 : room.floor === 1 ? 3.0 : 2.8)
+    : floorYOf(room) + (mapId === 'castle' ? 5.0 : 3.6);
+  let ceilCount = 0;
+  for (const room of data.rooms) {
+    const w = room.x1 - room.x0, d = room.z1 - room.z0;
+    if (w < 2 || d < 2 || outdoorRe.test(room.name)) continue;
+    const cy = ceilOf(room), fy = floorYOf(room);
+    const cx = (room.x0 + room.x1) / 2, cz = (room.z0 + room.z1) / 2;
+    if (mapId === 'school' || mapId === 'hospital') {
+      // 吊顶 T 型龙骨格栅 + 嵌入式灯盘（部分坏死）
+      for (let x = room.x0 + 0.6; x < room.x1 - 0.2; x += 1.2) {
+        const geo = new THREE.BoxGeometry(0.045, 0.04, d - 0.12);
+        geo.translate(x, cy - 0.03, cz); ceilGridGeos.push(geo);
+      }
+      for (let z = room.z0 + 0.6; z < room.z1 - 0.2; z += 1.2) {
+        const geo = new THREE.BoxGeometry(w - 0.12, 0.04, 0.045);
+        geo.translate(cx, cy - 0.03, z); ceilGridGeos.push(geo);
+      }
+      for (let x = room.x0 + 1.2; x < room.x1 - 0.6; x += 2.4) {
+        for (let z = room.z0 + 1.2; z < room.z1 - 0.6; z += 2.4) {
+          if (rnd() < 0.42) continue;
+          const geo = new THREE.BoxGeometry(1.14, 0.035, 0.54);
+          geo.translate(x, cy - 0.045, z);
+          (rnd() < 0.34 ? panelDeadGeos : panelLitGeos).push(geo); ceilCount++;
+        }
+      }
+    } else {
+      // 古堡/旧宅木梁架：沿短跨排梁 + 纵向檩条
+      const alongZ = w >= d;
+      const step = mapId === 'castle' ? 2.4 : 1.8;
+      const bw = mapId === 'castle' ? 0.24 : 0.16, bh = mapId === 'castle' ? 0.32 : 0.2;
+      const span = alongZ ? d : w, run = alongZ ? w : d;
+      for (let t = -run / 2 + step / 2; t < run / 2 - 0.3; t += step) {
+        const geo = new THREE.BoxGeometry(alongZ ? bw : span - 0.1, bh, alongZ ? span - 0.1 : bw);
+        geo.translate(alongZ ? cx + t : cx, cy - bh / 2, alongZ ? cz : cz + t);
+        beamGeos.push(geo); ceilCount++;
+      }
+      const purlin = new THREE.BoxGeometry(alongZ ? run - 0.1 : bw * 0.8, bh * 0.7, alongZ ? bw * 0.8 : run - 0.1);
+      purlin.translate(cx, cy - bh - bh * 0.32, cz); beamGeos.push(purlin);
+      // 古堡大厅尖拱肋（半圆拱拉高成尖拱感）
+      if (mapId === 'castle' && Math.min(w, d) >= 5 && Math.max(w, d) >= 7) {
+        const r = Math.min(w, d) / 2 - 0.25;
+        for (let t = -run / 2 + 2.4; t < run / 2 - 1; t += 4.8) {
+          const geo = new THREE.TorusGeometry(r, 0.1, 6, 22, Math.PI);
+          geo.scale(1, 1.28, 1);
+          if (alongZ) geo.rotateY(Math.PI / 2);
+          geo.translate(alongZ ? cx + t : cx, cy - r * 1.28 + 0.18, alongZ ? cz : cz + t);
+          archRibGeos.push(geo); ceilCount++;
+        }
+      }
+    }
+    // 地毯（古堡/旧宅大房间）
+    if ((mapId === 'castle' || mapId === 'house') && w > 4.5 && d > 4 && rnd() < 0.7) {
+      const geo = new THREE.PlaneGeometry(Math.min(w - 1.6, 5.2), Math.min(d - 1.6, 4.2));
+      geo.rotateX(-Math.PI / 2);
+      geo.translate(cx, fy + 0.014, cz); rugGeos.push(geo);
+    }
+  }
+  // 墙面：海报/公告（学校医院）· 画框（古堡旧宅）· 医院墙砖勾缝带+走廊扶手
+  for (const c of data.colliders) {
+    if (c.tag !== 'wall') continue;
+    const w = c.maxX - c.minX, d = c.maxZ - c.minZ, h = c.maxY - c.minY;
+    if (h < 2.2) continue;
+    const horiz = w >= d, len = horiz ? w : d;
+    if (len < 2.6) continue;
+    const thick = horiz ? d : w;
+    const cx0 = (c.minX + c.maxX) / 2, cz0 = (c.minZ + c.maxZ) / 2;
+    for (const side of [-1, 1]) {
+      const fx = horiz ? cx0 : cx0 + side * thick / 2;
+      const fz = horiz ? cz0 + side * thick / 2 : cz0;
+      const face = (geo: THREE.BufferGeometry, px: number, py: number, pz: number) => {
+        if (!horiz) geo.rotateY(Math.PI / 2);
+        if ((horiz && side < 0) || (!horiz && side > 0)) geo.rotateY(Math.PI);
+        geo.translate(px, py, pz);
+        return geo;
+      };
+      if ((mapId === 'school' || mapId === 'hospital') && rnd() < 0.34) {
+        const t = (rnd() - 0.5) * (len - 1.6);
+        const px = horiz ? cx0 + t : fx + side * 0.02;
+        const pz = horiz ? fz + side * 0.02 : cz0 + t;
+        if (!doorNear(px, pz, 1.2)) {
+          posterGeos.push(face(new THREE.PlaneGeometry(0.72, 1.02), px, c.minY + 1.62, pz));
+          ceilCount++;
+        }
+      }
+      if ((mapId === 'castle' || mapId === 'house') && len > 3.4 && rnd() < 0.3) {
+        const t = (rnd() - 0.5) * (len - 1.8);
+        const px = horiz ? cx0 + t : fx + side * 0.045;
+        const pz = horiz ? fz + side * 0.045 : cz0 + t;
+        if (!doorNear(px, pz, 1.3)) {
+          const fw = 0.86 + rnd() * 0.5, fh = 1.1 + rnd() * 0.55;
+          const fr = new THREE.BoxGeometry(fw, fh, 0.07);
+          if (!horiz) fr.rotateY(Math.PI / 2);
+          fr.translate(px, c.minY + 1.78, pz); frameGeos.push(fr);
+          const ax = horiz ? px : fx + side * 0.085;
+          const az = horiz ? fz + side * 0.085 : pz;
+          artGeos.push(face(new THREE.PlaneGeometry(fw - 0.14, fh - 0.14), ax, c.minY + 1.78, az));
+          ceilCount++;
+        }
+      }
+      if (mapId === 'hospital') {
+        // 墙砖勾缝带（下半墙）+ 防撞扶手（分段避门）
+        const band = face(new THREE.PlaneGeometry(len, 1.18),
+          horiz ? cx0 : fx + side * 0.013, c.minY + 0.59, horiz ? fz + side * 0.013 : cz0);
+        tileBandGeos.push(band);
+        for (let t = -len / 2 + 0.45; t < len / 2 - 0.3; t += 0.9) {
+          const px = horiz ? cx0 + t : fx + side * 0.075;
+          const pz = horiz ? fz + side * 0.075 : cz0 + t;
+          if (doorNear(px, pz, 0.95)) continue;
+          const geo = new THREE.CylinderGeometry(0.032, 0.032, 0.88, 8);
+          if (horiz) geo.rotateZ(Math.PI / 2); else geo.rotateX(Math.PI / 2);
+          geo.translate(px, c.minY + 0.86, pz); railGeos.push(geo);
+        }
+      }
+      if (mapId === 'castle' && len > 3.6 && rnd() < 0.5) {
+        // 石墙不规则凸块：随机石块凸出墙面，打破平墙
+        for (let i = 0; i < 7; i++) {
+          const t = (rnd() - 0.5) * (len - 0.8);
+          const px = horiz ? cx0 + t : fx + side * 0.03;
+          const pz = horiz ? fz + side * 0.03 : cz0 + t;
+          if (doorNear(px, pz, 0.9)) continue;
+          const geo = new THREE.BoxGeometry(
+            horiz ? 0.34 + rnd() * 0.4 : 0.06 + rnd() * 0.05,
+            0.22 + rnd() * 0.3,
+            horiz ? 0.06 + rnd() * 0.05 : 0.34 + rnd() * 0.4);
+          geo.translate(px, c.minY + 0.4 + rnd() * (h - 0.9), pz);
+          archRibGeos.push(geo);
+        }
+      }
+    }
+  }
+  // 门五金：合页筒×3 + 闭门器盒 + 踢脚板（每扇门，合并）
+  for (const door of data.roomDoors) {
+    const horiz = Math.abs(door.nx) > Math.abs(door.nz);
+    const lw = door.leafW ?? door.width, lh = door.leafH ?? 2.12;
+    const baseY2 = door.pivot.position.y || 0;
+    for (const hy of [0.32, lh / 2, lh - 0.32]) {
+      const geo = new THREE.CylinderGeometry(0.026, 0.026, 0.15, 7);
+      geo.translate(
+        door.x + (horiz ? 0.1 : -lw / 2 - 0.02), baseY2 + hy,
+        door.z + (horiz ? -lw / 2 - 0.02 : 0.1));
+      hardwareGeos.push(geo);
+    }
+    const closer = new THREE.BoxGeometry(horiz ? 0.09 : 0.34, 0.07, horiz ? 0.34 : 0.09);
+    closer.translate(door.x, baseY2 + lh - 0.12, door.z);
+    hardwareGeos.push(closer);
+    // 灭火器：门侧 1m 贴墙（学校/医院/旧宅，隔门一具）
+    if (mapId !== 'castle' && (door.id ?? 0) % 2 === 0) {
+      const tx = horiz ? 0 : 1, tz = horiz ? 1 : 0;
+      const ex = door.x + tx * (lw / 2 + 0.62) + door.nx * 0.16;
+      const ez = door.z + tz * (lw / 2 + 0.62) + door.nz * 0.16;
+      const body = new THREE.CylinderGeometry(0.075, 0.075, 0.44, 10);
+      body.translate(ex, baseY2 + 0.24, ez); extinguisherGeos.push(body);
+      const neck = new THREE.CylinderGeometry(0.022, 0.022, 0.1, 6);
+      neck.translate(ex, baseY2 + 0.5, ez); extinguisherGeos.push(neck);
+    }
+  }
+  // 旧宅吊灯灯罩实体化（发光方块→锥形灯罩+灯泡）
+  if (mapId === 'house') {
+    for (const candle of data.candles) {
+      const frac = ((candle.pos.y % 4) + 4) % 4;
+      if (frac < 1.9) continue;
+      const shade = new THREE.CylinderGeometry(0.09, 0.27, 0.24, 14, 1, true);
+      shade.translate(candle.pos.x, candle.pos.y + 0.34, candle.pos.z);
+      shadeGeos.push(shade);
+      const bulb = new THREE.SphereGeometry(0.055, 10, 8);
+      bulb.translate(candle.pos.x, candle.pos.y + 0.24, candle.pos.z);
+      panelLitGeos.push(bulb);
+    }
+  }
+  addMerged(ceilGridGeos, new THREE.MeshStandardMaterial({
+    color: 0x3a4042, roughness: 0.45, metalness: 0.6, map: grime, envMapIntensity: 0.9,
+  }));
+  addMerged(panelLitGeos, new THREE.MeshStandardMaterial({
+    color: 0x8b969a, emissive: mapId === 'house' ? 0xffe2b8 : 0xcfe0ea,
+    emissiveIntensity: mapId === 'school' ? 0.32 : 0.5, roughness: 0.6,
+  }));
+  addMerged(panelDeadGeos, new THREE.MeshStandardMaterial({
+    color: 0x4c5050, roughness: 0.85, map: grime,
+  }));
+  addMerged(beamGeos, new THREE.MeshStandardMaterial({
+    color: mapId === 'castle' ? 0x2e241a : 0x3a2c1e, roughness: 0.88, map: grime,
+  }));
+  addMerged(archRibGeos, new THREE.MeshStandardMaterial({
+    color: 0x4a4640, roughness: 0.92, map: grime,
+  }));
+  addMerged(posterGeos, new THREE.MeshStandardMaterial({
+    map: posterTex, roughness: 0.94,
+  }));
+  addMerged(frameGeos, new THREE.MeshStandardMaterial({
+    color: 0x4a3820, roughness: 0.55, metalness: 0.35, map: grime, envMapIntensity: 0.9,
+  }));
+  addMerged(artGeos, new THREE.MeshStandardMaterial({ map: artTex, roughness: 0.9 }));
+  addMerged(tileBandGeos, new THREE.MeshStandardMaterial({
+    map: tileTex, roughness: 0.32, envMapIntensity: 1.0,
+  }));
+  addMerged(railGeos, new THREE.MeshStandardMaterial({
+    color: 0x5d6a66, roughness: 0.38, metalness: 0.55, map: grime, envMapIntensity: 1.0,
+  }));
+  addMerged(hardwareGeos, new THREE.MeshStandardMaterial({
+    color: 0x6a7072, roughness: 0.32, metalness: 0.85, envMapIntensity: 1.3,
+  }));
+  addMerged(rugGeos, new THREE.MeshStandardMaterial({
+    map: rugTex, roughness: 0.98,
+  }), 1);
+  addMerged(extinguisherGeos, new THREE.MeshStandardMaterial({
+    color: 0x7e2620, roughness: 0.42, metalness: 0.4, map: grime, envMapIntensity: 0.9,
+  }));
+  addMerged(shadeGeos, new THREE.MeshStandardMaterial({
+    color: 0x2e3436, roughness: 0.5, metalness: 0.5, side: THREE.DoubleSide, envMapIntensity: 0.8,
+  }));
+
+  group.userData.stats = { shadowCount, trimCount: trimGeos.length, pools: poolGeos.length, clutter: spots.length, archCount, ceilCount };
   data.group.add(group);
   return { shadowCount, trimCount: trimGeos.length, pools: poolGeos.length, clutter: spots.length };
 }

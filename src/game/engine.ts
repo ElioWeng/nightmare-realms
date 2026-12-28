@@ -496,8 +496,8 @@ export class Game {
   private jumpscareT = 0; // 突脸已持续秒数（1.3 秒后切 Game Over）
   private jumpscareGhost: Ghost | null = null;
   static readonly BASE_EXPOSURE = 1.17; // 写实轮:曝光抬回,靠光池/雾深做层次不靠死黑 // 平时曝光（原 1.22，调暗一档）
-  /** 学校昏暗轮(Ma:学校不够昏暗):只学校曝光压到 0.98,其余三图不变 */
-  private get baseExposure(): number { return this.mapId === 'school' ? 0.98 : Game.BASE_EXPOSURE; }
+  /** 昏暗轮:学校曝光 0.98;古堡非常暗轮(Ma:我要非常暗)曝光 0.92;医院/旧宅不变 */
+  private get baseExposure(): number { return this.mapId === 'castle' ? 0.92 : this.mapId === 'school' ? 0.98 : Game.BASE_EXPOSURE; }
   private menuTime = 0;
 
   // 联机
@@ -989,7 +989,7 @@ export class Game {
     }
     // 最高档：环境反射+Baked AO 强度拉满（真实反射/接触感）；其余档回落
     const maxOn = this.qualityMode === 'max' && stage === 0;
-    this.scene.environmentIntensity = this.mapId === 'school' ? (maxOn ? 0.34 : 0.26) : maxOn ? 0.58 : 0.4; // 学校昏暗轮:环境反射压低,暗部不泛灰
+    this.scene.environmentIntensity = this.mapId === 'castle' ? (maxOn ? 0.3 : 0.22) : this.mapId === 'school' ? (maxOn ? 0.34 : 0.26) : maxOn ? 0.58 : 0.4; // 学校/古堡昏暗轮:环境反射压低,暗部不泛灰
     if (this.volCone) this.volCone.visible = stage <= 1 && this.phase === 'playing';
     if (this.castle) {
       this.castle.group.traverse((o) => {
@@ -1013,7 +1013,7 @@ export class Game {
       const maxOn = this.qualityMode === 'max' && this.qualityStage === 0;
       this.postMat.uniforms.uMax.value = maxOn ? 1 : 0;
       this.postMat.uniforms.uGrain.value = maxOn ? 0.008 : 0.005;
-      this.postMat.uniforms.uVignette.value = (maxOn ? 0.35 : 0.28) + (this.mapId === 'school' ? 0.14 : 0); // 学校昏暗轮:暗角加重
+      this.postMat.uniforms.uVignette.value = (maxOn ? 0.35 : 0.28) + (this.mapId === 'castle' ? 0.18 : this.mapId === 'school' ? 0.14 : 0); // 学校/古堡昏暗轮:暗角加重
       const dyaw = this.camera.rotation.y - this.prevCamYaw;
       const dpitch = this.camera.rotation.x - this.prevCamPitch;
       this.prevCamYaw = this.camera.rotation.y;
@@ -1169,12 +1169,12 @@ export class Game {
     this.hemi.intensity = th.hemiIntensity;
     this.flashlight.color.setHex(th.flashColor);
     this.moon.color.setHex(this.mapId === 'castle' ? 0x54687e : 0x66788c); // 古堡月光更冷
-    this.moon.intensity = this.mapId === 'castle' ? 0.3 : this.mapId === 'school' ? 0.45 : this.mapId === 'house' ? 0.22 : 0.14; // 学校月光压暗:院子/操场夜色更沉
+    this.moon.intensity = this.mapId === 'castle' ? 0.08 : this.mapId === 'school' ? 0.45 : this.mapId === 'house' ? 0.22 : 0.14; // 古堡月光压到近无/学校月光压暗:夜色更沉
     this.moon.position.set(this.mapId === 'school' ? 10 : -6, 30, this.mapId === 'school' ? 42 : -20); // 学校月光从中庭南天照立面 // 医院月光压暗/学校午夜月光
     for (const pl of this.candleLights) pl.color.setHex(th.lampColor);
-    // 学校昏暗轮:手电锥角收窄+距离缩短,圈内亮度不变看得清线索门牌,圈外更黑
-    this.flashlight.angle = this.mapId === 'school' ? 0.52 : 0.63;
-    this.flashlight.distance = this.mapId === 'school' ? 34 : 42;
+    // 学校/古堡昏暗轮:手电锥角收窄+距离缩短,圈内亮度不变看得清咒物线索与门,圈外基本黑
+    this.flashlight.angle = this.mapId === 'castle' ? 0.5 : this.mapId === 'school' ? 0.52 : 0.63;
+    this.flashlight.distance = this.mapId === 'castle' ? 32 : this.mapId === 'school' ? 34 : 42;
     this.renderer.toneMappingExposure = this.baseExposure;
     this.audio.setTheme(this.mapId);
   }
@@ -6226,7 +6226,7 @@ export class Game {
         0.62 + n * 0.14,
       );
       c.flame.position.x = Math.sin(t * 7 + c.phase) * 0.012;
-      (c.glow.material as THREE.SpriteMaterial).opacity = (0.42 + n * 0.12) * dimFactor;
+      (c.glow.material as THREE.SpriteMaterial).opacity = (0.42 + n * 0.12) * dimFactor * (this.mapId === 'castle' ? 0.55 : 1); // 古堡非常暗轮:烛火光晕收小
     }
     // 门禁卡微弱反光脉动（小面积高光，不悬浮不旋转）
     for (const k of this.castle.keys) {
@@ -6287,8 +6287,9 @@ export class Game {
         if (distNow < 8) level *= 0.8 + Math.sin(t * 39 + phase * 5) * 0.2;
         light.intensity = this.theme.lampIntensity * level * dimFactor;
       } else {
+        const flick = this.mapId === 'castle' ? 0.45 : 1; // 古堡烛光池压低后摇曳幅度同步收小,不忽明忽亮回亮
         light.intensity = (this.theme.lampIntensity
-          + Math.sin(t * 12 + phase) * 1.1 + Math.sin(t * 29 + phase * 3) * 0.7) * dimFactor;
+          + (Math.sin(t * 12 + phase) * 1.1 + Math.sin(t * 29 + phase * 3) * 0.7) * flick) * dimFactor;
       }
     }
     // 灰尘漂移：尘埃团跟随玩家（手电光束里可见），缓慢旋转+沉浮
@@ -6589,13 +6590,13 @@ export class Game {
     this.lightningLevel = level;
     const th = this.theme;
     this.hemi.intensity = th.hemiIntensity + level * 1.5;
-    this.moon.intensity = (this.mapId === 'school' ? 0.07 : 0.16) + level * 2.4; // 学校昏暗轮:月光底压暗,闪电骤亮保留
+    this.moon.intensity = (this.mapId === 'castle' ? 0.05 : this.mapId === 'school' ? 0.07 : 0.16) + level * 2.4; // 古堡/学校昏暗轮:月光底压暗,闪电骤亮保留
     this.moon.color.setHex(level > 0.05 ? 0xdfeaff : 0x54687e);
     const bg = this.scene.background as THREE.Color;
     bg.setHex(th.fogColor).lerp(this.tmpLightningSky, level * 0.75); // 天空骤亮
     const glass = this.castle.windowGlass;
     if (glass) { // 全部窗户玻璃同步骤亮闪白（室内看窗明显闪一下）
-      glass.emissiveIntensity = 0.26 + level * 3.5; // 平时更暗，闪电窗户照样骤亮
+      glass.emissiveIntensity = (this.mapId === 'castle' ? 0.1 : 0.26) + level * 3.5; // 古堡窗光压暗;闪电窗户照样骤亮
       glass.emissive.setHex(0x87a2c0).lerp(this.tmpLightningGlass, level);
     }
   }

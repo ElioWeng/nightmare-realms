@@ -5,6 +5,7 @@ import {
   type CastleData, type GhostSpawnCandidate, type KeySpot, type MapRoom, type Wardrobe, castleFloorH } from './castle';
 import { clearRepeatMatCache } from './textures';
 import { applyRealismPass } from './realism';
+import { loadScannedProps, loadRealEnv, scannedStats } from './scanned';
 import { clearHospitalSignCache } from './hospital';
 import { buildMonster, loadExternalModels, type MonsterRig } from './monster';
 import { HorrorAudio } from './audio';
@@ -256,6 +257,11 @@ export class Game {
   private qualityStage = 0; // 0=全开 1=关后处理 2=像素比-0.25 3=阴影512 4..6=像素比继续降
   // 画质档位：low 低 / mid 中 / high 高（自适应，上限全开）/ max 最高全开不自动降
   qualityMode: 'low' | 'mid' | 'high' | 'max' = 'high';
+  private scannedGroup: THREE.Group | null = null;
+  private scannedFor: CastleData | null = null;
+  private scannedToken = 0;
+  private fallbackEnv: THREE.Texture | null = null;
+  private realEnv: THREE.Texture | null = null;
   private isNativeApp = (() => {
     try {
       const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
@@ -290,6 +296,49 @@ export class Game {
     this.qualityMode = mode;
     this.qualityStage = mode === 'max' ? 0 : mode === 'high' ? (this.isNativeApp ? 1 : 0) : mode === 'mid' ? 2 : 4;
     this.applyQuality(this.prMaxCap());
+    this.refreshScanned();
+  }
+  /**
+   * 最高档真实扫描资产：懒加载 CC0 扫描道具+真实 HDRI 环境，
+   * 成功后隐藏被替换的程序方块道具；切回低档恢复程序道具与渐变环境。
+   * 加载失败保留程序道具，不缺件不白屏。原生壳不加载（防内存闪退）。
+   */
+  private refreshScanned() {
+    if (!this.castle) return;
+    const want = this.qualityMode === 'max' && !this.isNativeApp;
+    const setReplaceable = (vis: boolean) => this.castle.group.traverse((o) => {
+      if (o.userData.replaceable) o.visible = vis;
+    });
+    if (!want) {
+      if (this.scannedGroup) this.scannedGroup.visible = false;
+      setReplaceable(true);
+      if (this.fallbackEnv) this.scene.environment = this.fallbackEnv;
+      return;
+    }
+    if (this.scannedFor === this.castle && this.scannedGroup) {
+      this.scannedGroup.visible = true;
+      setReplaceable(false);
+      if (this.realEnv) this.scene.environment = this.realEnv;
+      return;
+    }
+    const token = ++this.scannedToken;
+    const castle = this.castle;
+    void loadScannedProps(castle.group, castle.scannedPlacements ?? []).then((g) => {
+      if (token !== this.scannedToken || this.castle !== castle) return;
+      if (g) {
+        this.scannedGroup = g;
+        this.scannedFor = castle;
+        g.visible = this.qualityMode === 'max';
+        if (g.visible) setReplaceable(false);
+        this.applyAnisotropy();
+      }
+    });
+    if (!this.fallbackEnv) this.fallbackEnv = this.scene.environment;
+    void loadRealEnv(this.renderer).then((env) => {
+      if (!env) return;
+      this.realEnv = env;
+      if (this.qualityMode === 'max') this.scene.environment = env;
+    });
   }
   setAudioMuted(muted: boolean) { this.audio.setMuted(muted); }
   setFpsCap(cap: number) {
@@ -516,6 +565,7 @@ export class Game {
     }
     this.castle = buildMap(initialMap);
     applyRealismPass(this.castle, initialMap);
+    this.scannedGroup = null; this.scannedFor = null;
     this.applyAnisotropy();
     this.scene.add(this.castle.group);
     this.setupCulling();
@@ -562,7 +612,7 @@ export class Game {
     this.scene.add(this.flashTarget);
     this.flashlight.target = this.flashTarget;
     // 手持红蜡烛:小光圈暖光+前景蜡烛火焰(旧宅默认,仿 SHE MUST LIVE)
-    this.candleLight = new THREE.PointLight(0xff9a3c, 0, 7.5, 2.0);
+    this.candleLight = new THREE.PointLight(0xffc38a, 0, 6.5, 2.0); // 真实烛光:相机白平衡后是暖黄不是橙红
     this.scene.add(this.candleLight);
     this.candleRig = new THREE.Group();
     const wax = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.034, 0.16, 12),
@@ -656,6 +706,10 @@ export class Game {
     const box = new THREE.Box3();
     for (const child of this.castle.group.children) {
       if (excluded.has(child) || child.userData.noCull) continue;
+      // replaceable 程序道具 visible 由最高档扫描层驱动,剔除不得覆盖(否则方块件与扫描件重叠)
+      let hasReplaceable = false;
+      child.traverse((o) => { if (o.userData.replaceable) hasReplaceable = true; });
+      if (hasReplaceable) continue;
       if ((child as THREE.Points).isPoints || (child as THREE.Sprite).isSprite) continue;
       box.setFromObject(child);
       if (box.isEmpty() || !Number.isFinite(box.min.y) || !Number.isFinite(box.max.y)) continue;
@@ -686,6 +740,19 @@ export class Game {
         : this.mapId === 'school' ? (inCourtyard ? 22 : 8.5) : 22;
       const dhMax = this.mapId === 'castle' ? 46 : this.mapId === 'school' ? 30 : 38;
       c.obj.visible = dy <= dyMax && dh <= dhMax;
+    }
+    // 扫描道具分格剔除(同距离口径):格子外整格不画,控制最高档三角数
+    if (this.scannedGroup?.visible) {
+      const dhMax = this.mapId === 'castle' ? 46 : this.mapId === 'school' ? 30 : 38;
+      const dyMax = this.mapId === 'hospital' ? 6.4 : this.mapId === 'school' ? 8.5 : 22;
+      for (const inst of this.scannedGroup.children) {
+        const cb = inst.userData.cellBox as { min: THREE.Vector3; max: THREE.Vector3 } | undefined;
+        if (!cb) continue;
+        const dx = Math.max(cb.min.x - this.player.x, 0, this.player.x - cb.max.x);
+        const dz = Math.max(cb.min.z - this.player.z, 0, this.player.z - cb.max.z);
+        const dy = Math.max(cb.min.y - this.player.y, 0, this.player.y - cb.max.y);
+        inst.visible = dy <= dyMax && Math.hypot(dx, dz) <= dhMax;
+      }
     }
   }
 
@@ -923,7 +990,7 @@ export class Game {
     if (this.postEnabled && this.postRT && this.postMat) {
       this.postMat.uniforms.uTime.value = t;
       this.postMat.uniforms.uExposure.value = this.renderer.toneMappingExposure;
-      this.postMat.uniforms.uGrade.value = this.mapId === 'house' ? 0.85
+      this.postMat.uniforms.uGrade.value = this.mapId === 'house' ? 0.4 // 旧宅按现实校准:弱调色,墙纸木色本色不橙
         : this.mapId === 'school' ? 1 : this.mapId === 'hospital' ? 0.8 : 0.6;
       const maxOn = this.qualityMode === 'max' && this.qualityStage === 0;
       this.postMat.uniforms.uMax.value = maxOn ? 1 : 0;
@@ -1055,12 +1122,14 @@ export class Game {
     this.mapId = mapId;
     this.castle = buildMap(mapId);
     applyRealismPass(this.castle, mapId);
+    this.scannedGroup = null; this.scannedFor = null; this.scannedToken++;
     this.applyAnisotropy();
     this.scene.add(this.castle.group);
     this.cullables = [];
     this.portraits = [];
     this.setupCulling();
     this.applyQuality(this.prMaxCap()); // 新图 fx 组按当前画质档开关
+    this.refreshScanned();
     // 倒地信标造型随地图（提灯/红光手电）：清掉旧的按新图重建
     for (const b of this.beacons.values()) this.disposeObject(b.group);
     this.beacons.clear();
@@ -2100,6 +2169,7 @@ export class Game {
       winCineT: this.winCineT,
       role: this.netRole,
       mapId: this.mapId,
+      scanned: { ...scannedStats, group: !!this.scannedGroup, placements: this.castle.scannedPlacements?.length ?? 0 },
       keys: this.keysCollected,
       notes: this.notesFound,
       player: [this.player.x, this.player.y, this.player.z],
@@ -6273,7 +6343,7 @@ export class Game {
     if (this.candleLight && this.candleRig) {
       const flick = 0.82 + Math.sin(t * 11.3) * 0.08 + Math.sin(t * 23.7 + 1.7) * 0.06
         + Math.sin(t * 5.1) * 0.04 - (moving ? 0.07 : 0);
-      this.candleLight.intensity = useCandle ? 10.5 * flick : 0; // 蜡烛贴墙不过曝
+      this.candleLight.intensity = useCandle ? 5.2 * flick : 0; // 真蜡烛约1坎德拉量级:近墙暖黄光池,远处坠黑,不染满屏橙
       this.candleLight.position.copy(this.camera.position)
         .addScaledVector(right, 0.38).addScaledVector(fwd, 0.48);
       this.candleLight.position.y -= 0.38 + swayY * 0.4;
@@ -6299,7 +6369,7 @@ export class Game {
         this.volCone.quaternion.setFromUnitVectors(
           this.tmpUp, this.tmpRight.copy(fwd).negate());
         (this.volMat.uniforms.uColor.value as THREE.Color)
-          .set(useCandle ? 0xff9a3c : 0xbfd4e8);
+          .set(useCandle ? 0xffc38a : 0xbfd4e8);
         this.volMat.uniforms.uStrength.value =
           (this.qualityMode === 'max' && stage === 0 ? 0.22 : 0.11) * (useCandle ? 0.8 : 1);
       }

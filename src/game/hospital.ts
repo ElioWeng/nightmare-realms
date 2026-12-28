@@ -665,11 +665,22 @@ export function buildHospital(b: Builder): CastleData {
     b.chair(x + fx * 0.85, y, z + fz * 0.85, ry + Math.PI);
     return y + 0.825;
   };
-  /** 货架/档案架（正面档案盒纹理，顶可站） */
-  const shelf = (x: number, y: number, z: number, ry: number, w = 2.4, h = 2.1) => {
+  /** 货架/档案架（正面档案盒纹理，顶可站）；scanned=true 时最高档换真实钢架货架
+   *  （steel_frame_shelves_02 为窄型单体，按长度并排拼满原货架占地，碰撞/可站顶不变） */
+  const shelf = (x: number, y: number, z: number, ry: number, w = 2.4, h = 2.1, scannedShelf = false) => {
     const mats = [hm.darkMetal, hm.darkMetal, hm.darkMetal, hm.darkMetal, m.books, hm.darkMetal];
-    b.box(w, h, 0.45, mats, x, y + h / 2, z, { collide: true, ry, shadow: true });
-    b.box(w + 0.08, 0.06, 0.52, hm.steel, x, y + h + 0.03, z, { ry });
+    const body = b.box(w, h, 0.45, mats, x, y + h / 2, z, { collide: true, ry, shadow: true });
+    const top = b.box(w + 0.08, 0.06, 0.52, hm.steel, x, y + h + 0.03, z, { ry });
+    if (scannedShelf) {
+      b.replaceable(body); b.replaceable(top);
+      const n = Math.max(1, Math.round(w / 0.62));
+      for (let i = 0; i < n; i++) {
+        const off = (i - (n - 1) / 2) * (w / n);
+        b.scanned('steel_frame_shelves_02',
+          x + Math.cos(ry) * off, y, z - Math.sin(ry) * off,
+          { ry, targetH: Math.min(h, 1.85), darken: 0.84 });
+      }
+    }
     b.registerStandable(x, z, w / 2, 0.24, ry, y + h + 0.06);
     return y + h + 0.06;
   };
@@ -834,6 +845,63 @@ export function buildHospital(b: Builder): CastleData {
     b.group.add(crown);
   };
 
+  // ---------- 真实扫描道具层（最高档，Poly Haven CC0） ----------
+  // 程序道具照常建（碰撞/可站/bedSpots 病人登记全不变），扫描件加载成功后
+  // 隐藏被标记的程序组；模型朝向偏移集中在此，集成时若朝向差 90°/180° 只改这几个常量。
+  const BED_RY_OFF = 0;        // old_bed_frame：床长轴与程序床同为本地 Z（床头 -Z）
+  const WHEELCHAIR_RY_OFF = 0; // wheelchair_01：面向与程序轮椅同为本地 +Z
+  const CART_RY_OFF = 0;       // industrial_storage_cart
+  const DRAWER_RY_OFF = 0;     // drawer_cabinet：抽屉面朝本地 +Z
+  /** 病床：保留床垫/枕头/毯子程序布层与病人对齐，只换铁床架为扫描件 */
+  const scannedBed = (x: number, y: number, z: number, ry: number) => {
+    const before = b.group.children.length;
+    b.hospitalBed(x, y, z, ry); // bedSpots 登记在此，病人照常生成
+    const g = b.group.children[before] as THREE.Group | undefined;
+    if (g?.children?.[0]) b.replaceable(g.children[0]); // 仅床架 mesh，布层保留
+    b.scanned('old_bed_frame', x, y, z, { ry: ry + BED_RY_OFF, targetH: 1.12, darken: 0.82 }); // 床长1.87/宽0.84 与保留的床垫病人层对齐
+  };
+  const scannedWheelchair = (x: number, y: number, z: number, ry: number, fallen = false) => {
+    if (fallen) { b.wheelchair(x, y, z, ry, true); return; } // 翻倒姿态扫描件做不出，保留程序件
+    const before = b.group.children.length;
+    b.wheelchair(x, y, z, ry);
+    const g = b.group.children[before];
+    if (g) b.replaceable(g);
+    b.scanned('wheelchair_01', x, y, z, { ry: ry + WHEELCHAIR_RY_OFF, targetH: 1.0, darken: 0.84 });
+  };
+  // 以下为纯扫描细节件（无新碰撞，全部靠墙/靠家具，不挡门/走廊/撤离动线；
+  // 非最高档或加载失败时只是少一件细节，不缺功能件）
+  const scanCart = (x: number, y: number, z: number, ry: number) =>
+    b.scanned('industrial_storage_cart', x, y, z, { ry: ry + CART_RY_OFF, targetH: 0.95, darken: 0.8 });
+  const scanDrawer = (x: number, y: number, z: number, ry: number) =>
+    b.scanned('drawer_cabinet', x, y, z, { ry: ry + DRAWER_RY_OFF, targetH: 1.3, darken: 0.85 }); // 原型为1.88m高柜,压到1.3靠墙
+  const scanMedBox = (x: number, y: number, z: number, ry = 0) =>
+    b.scanned('medical_box', x, y, z, { ry, scale: 0.9, darken: 0.88 }); // 扁盒0.525x0.098x0.35,禁用targetH
+  const scanCrutches = (x: number, y: number, z: number, ry: number) =>
+    b.scanned('vintage_crutches_01', x, y, z, { ry, targetH: 1.35, darken: 0.82 });
+  const scanTrash = (x: number, y: number, z: number, ry = 0) =>
+    b.scanned('metal_trash_can', x, y, z, { ry, targetH: 0.72, darken: 0.8 });
+  /** 荧光灯地面光池：真实医院乙烯基地面在灯下有拉长的半光泽反光，
+   *  用极淡的拉长渐变贴地模拟（出生轴线/走廊），不做镜面假反光 */
+  const lightPool = (x: number, y: number, z: number, w = 2.6, d = 4.2, opacity = 0.1) => {
+    const c = document.createElement('canvas'); c.width = c.height = 128;
+    const g2 = c.getContext('2d')!;
+    const grad = g2.createRadialGradient(64, 64, 6, 64, 64, 64);
+    grad.addColorStop(0, 'rgba(215,238,222,0.85)');
+    grad.addColorStop(0.55, 'rgba(190,220,200,0.32)');
+    grad.addColorStop(1, 'rgba(180,210,195,0)');
+    g2.fillStyle = grad; g2.fillRect(0, 0, 128, 128);
+    const tex = new THREE.CanvasTexture(c);
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, d),
+      new THREE.MeshBasicMaterial({
+        map: tex, transparent: true, opacity, depthWrite: false,
+        blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -2,
+      }));
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.set(x, y + 0.025, z);
+    mesh.renderOrder = 2;
+    b.group.add(mesh);
+  };
+
   // ---------- 各科室布置 ----------
   const furnish = (r: RoomDef, idx: number) => {
     const y = r.floor * F;
@@ -873,7 +941,7 @@ export function buildHospital(b: Builder): CastleData {
         for (let i = 0; i < beds; i++) {
           const along = (i - (beds - 1) / 2) * 3.1;
           const [bx, bz] = at(along, 1.55);
-          b.hospitalBed(bx, y, bz, wallRy);
+          scannedBed(bx, y, bz, wallRy);
           const [mx, mz] = at(along + 1.05, 0.55);
           monitor(mx, y, mz, wallRy);
           const [tx, tz] = at(along - 1.05, 0.5);
@@ -886,6 +954,10 @@ export function buildHospital(b: Builder): CastleData {
         }
         const [sx2, sz2] = at(span / 2 - 1.5, (north || south ? d : w) - 0.85);
         shelf(sx2, y, sz2, wallRy + Math.PI, 2.2, 1.9);
+        const [crx, crz] = at(-span / 2 + 0.6, 0.42);
+        scanCrutches(crx, y, crz, wallRy);
+        const [trx, trz] = at(span / 2 - 1.05, 0.48); // 双桶组合宽约1.47,内收避墙角
+        scanTrash(trx, y, trz, wallRy);
         break;
       }
       case 'ct': case 'mri': {
@@ -943,7 +1015,9 @@ export function buildHospital(b: Builder): CastleData {
         b.operatingLight(cx, y + F - 0.15, cz);
         shelf(west ? r.x0 + 0.55 : r.x1 - 0.55, y, r.z0 + 1.55, wallRy, 2.6, 2.0);
         desk(west ? r.x1 - 2.2 : r.x0 + 2.2, y, r.z0 + 1.15, wallRy + Math.PI, 1.9);
-        b.wheelchair(cx + (west ? 3.2 : -3.2), y, cz + 1.7, 2.4, idx % 2 === 0);
+        scannedWheelchair(cx + (west ? 3.2 : -3.2), y, cz + 1.7, 2.4, idx % 2 === 0);
+        scanMedBox(cx + (west ? 4.7 : -4.7), y, cz - 2.7, 0.5);
+        scanCart(cx + (west ? 5.2 : -5.2), y, cz + 2.55, wallRy + Math.PI / 2);
         break;
       }
       case 'infusion': {
@@ -957,8 +1031,12 @@ export function buildHospital(b: Builder): CastleData {
       }
       case 'pharmacy': {
         // 药架排（西墙）+ 发药柜台封东开口下半
-        for (const sz2 of [1.35, 5.65]) shelf(r.x0 + 0.55, y, r.z0 + sz2, Math.PI / 2, 1.8, 2.15); // 中间留输液大厅门洞（z2.75..4.25）
+        for (const sz2 of [1.35, 5.65]) shelf(r.x0 + 0.55, y, r.z0 + sz2, Math.PI / 2, 1.8, 1.9, true); // 中间留输液大厅门洞（z2.75..4.25）
         counter(r.x1 - 0.55, y, 2.55, -Math.PI / 2, 2.1); // 柜台只封开口北段，南段留 1.9m 通道进药房
+        scanDrawer(-13.85, y, 0.48, 0); // 抽屉柜靠北墙
+        scanDrawer(-12.85, y, 0.48, 0);
+        scanMedBox(r.x1 - 0.55, y + 1.1, 2.0, 0.4); // 发药柜台上医疗箱
+        scanMedBox(-12.35, y, 5.95, -0.3);
         cartons(cx - 0.4, y, r.z1 - 1.0, idx);
         sign('急诊药房', 'PHARMACY', cx, y + 2.75, r.z0 + 0.32, 0, 1.7);
         break;
@@ -968,7 +1046,7 @@ export function buildHospital(b: Builder): CastleData {
         for (let i = 0; i < beds; i++) {
           const along = (i - (beds - 1) / 2) * 3.9;
           const [bx, bz] = at(along, 1.6);
-          b.hospitalBed(bx, y, bz, wallRy);
+          scannedBed(bx, y, bz, wallRy);
           const clampA = (v: number) => Math.max(-span / 2 + 0.5, Math.min(span / 2 - 0.5, v));
           const [mx, mz] = at(clampA(along + 1.15), 0.55);
           monitor(mx, y, mz, wallRy);
@@ -983,6 +1061,10 @@ export function buildHospital(b: Builder): CastleData {
         if (north) glassWall(cx - 4.5, cx + 4.5, r.z1 - 1.15, y, cx);
         // 护士柜台偏置到门轴西侧，绝不堵房门/自动门通道
         counter(north ? cx - 5.1 : cx, y, cz + (north ? 0.85 : 0), wallRy + Math.PI, 3.4);
+        const [icrx, icrz] = at(span / 2 - 0.6, 0.42);
+        scanCrutches(icrx, y, icrz, wallRy);
+        const [itrx, itrz] = at(-span / 2 + 1.05, 0.48);
+        scanTrash(itrx, y, itrz, wallRy);
         break;
       }
       case 'anesthesia': case 'prep': {
@@ -1003,9 +1085,10 @@ export function buildHospital(b: Builder): CastleData {
         for (let row = 0; row < rows; row++) {
           const out = 0.55 + row * 2.1;
           const [sx2, sz2] = at(-span / 4, out);
-          shelf(sx2, y, sz2, wallRy, Math.min(4.4, span / 2 - 1.0), 2.15);
+          const scanShelf = r.type !== 'archive';
+          shelf(sx2, y, sz2, wallRy, Math.min(4.4, span / 2 - 1.0), 2.15, scanShelf);
           const [tx, tz] = at(span / 4, out);
-          shelf(tx, y, tz, wallRy, Math.min(4.4, span / 2 - 1.0), 2.15);
+          shelf(tx, y, tz, wallRy, Math.min(4.4, span / 2 - 1.0), 2.15, scanShelf);
         }
         cartons(d > w ? cx : cx + span / 2 - 1.9, y, d > w ? cz + 5.7 : cz + (north ? 1.4 : -1.4), idx);
         if (r.type === 'archive') {
@@ -1031,7 +1114,7 @@ export function buildHospital(b: Builder): CastleData {
         // 东房：病床头靠东墙竖排 + 透析机贴东墙，全部在房内 z0..7
         for (let i = 0; i < 3; i++) {
           const bz = 1.55 + i * 1.95;
-          b.hospitalBed(26.15, y, bz, -Math.PI / 2);
+          scannedBed(26.15, y, bz, -Math.PI / 2);
           dialysis(27.42, y, bz + 0.92, -Math.PI / 2);
           monitor(24.6, y, bz + 0.85, -Math.PI / 2);
         }
@@ -1107,7 +1190,7 @@ export function buildHospital(b: Builder): CastleData {
         b.morgueDrawers(ax, y, az, wallRy, 2.0);
         if (r.type === 'duty') {
           const [bx, bz] = at(span / 4, 2.6);
-          b.hospitalBed(bx, y, bz, wallRy + Math.PI / 2);
+          scannedBed(bx, y, bz, wallRy + Math.PI / 2);
         }
         if (r.type === 'director') {
           b.sofa(cx - 3.4, y, cz - 0.6, Math.PI / 2);
@@ -1147,7 +1230,7 @@ export function buildHospital(b: Builder): CastleData {
         waitingChairs(cx + 3.6, y, r.z1 - 1.3, Math.PI, 6);
         planter(r.x0 + 1.0, y, cz);
         planter(r.x1 - 1.0, y, cz);
-        b.wheelchair(cx, y, cz + 0.4, -0.7);
+        scannedWheelchair(cx, y, cz + 0.4, -0.7);
         hangingSign('观察走廊', 'OBSERVATION', cx, y + 2.7, cz, 0, 2.2);
         break;
       }
@@ -1168,7 +1251,15 @@ export function buildHospital(b: Builder): CastleData {
         kiosk(3.1, y, 10.2, -Math.PI / 2, '缴费');
         hangingSign('急诊 · 预检分诊', 'EMERGENCY TRIAGE', -4.4, y + 2.75, 11.2, 0, 2.6);
         planter(-7.2, y, 13.2);
-        b.wheelchair(2.2, y, 13.1, Math.PI + 0.5);
+        scannedWheelchair(2.2, y, 13.1, Math.PI + 0.5);
+        scanCrutches(3.68, y, 12.95, -Math.PI / 2); // 靠东墙，出生余光可见
+        scanTrash(-7.55, y, 10.1, Math.PI / 2); // 双桶沿西墙排
+        // 出生第一眼纵深：南走廊轮椅/推车靠墙进画面边缘（不挡门轴 x=0 动线）
+        b.scanned('wheelchair_01', 3.3, y, 8.52, { ry: Math.PI - 0.35, targetH: 1.0, darken: 0.84 });
+        scanCart(-3.6, y, 7.48, 0.12);
+        lightPool(0, y, 8.3, 2.4, 3.4, 0.09); // 南走廊荧光灯光池
+        lightPool(0, y, 5.0, 3.2, 4.6, 0.1); // 急诊大厅南排灯
+        lightPool(0, y, -5.0, 3.2, 4.6, 0.08); // 大厅北排灯（纵深尽头）
         break;
       }
       case 'ambulance': {
@@ -1179,9 +1270,11 @@ export function buildHospital(b: Builder): CastleData {
         sign('救护车通道', 'AMBULANCE ONLY', cx, y + 3.45, r.z1 - 0.32, Math.PI, 2.4, 'red');
         b.gurney(cx - 4.6, y, cz, 0.2);
         b.gurney(cx + 4.8, y, cz + 0.6, Math.PI / 2);
-        b.wheelchair(cx - 6.4, y, cz + 1.4, 1.1);
+        scannedWheelchair(cx - 6.4, y, cz + 1.4, 1.1);
         b.oxygenTank(cx + 6.6, y, r.z1 - 0.8);
         b.oxygenTank(cx + 7.2, y, r.z1 - 0.8, true);
+        scanCart(cx + 2.6, y, cz - 1.9, 0.25);
+        scanTrash(26.9, y, r.z0 + 0.75, 0);
         b.guideBand(cx, y, cz, 0.5, 4.6, 0x8a2f28);
         cartons(r.x0 + 1.4, y, r.z0 + 1.3, idx);
         break;
@@ -1222,8 +1315,12 @@ export function buildHospital(b: Builder): CastleData {
       waitingChairs(7.5, y, 5.6, Math.PI, 6);
       hangingSign('急诊大厅', 'EMERGENCY · 抢救/影像/手术', 0, y + 3.05, -6.2, 0, 3.0);
       hangingSign('急诊药房 ←', 'PHARMACY', -8, y + 2.9, 3.5, Math.PI / 2, 2.2);
-      b.wheelchair(-12.6, y, 5.9, 0.8);
+      scannedWheelchair(-12.6, y, 5.9, 0.8);
       b.gurney(11.7, y, 6.25, Math.PI / 2);
+      scanCart(-14.32, y, 0, Math.PI / 2); // 靠西墙两房门之间
+      scanMedBox(2.21, y + 1.1, 1.28, 0.6); // 环形分诊台台面
+      scanCrutches(9.52, y, 5.48, Math.PI / 4); // 靠东南立柱
+      scanTrash(13.95, y, 6.35, 0);
       planter(-13.9, y, -3.8);
       planter(13.9, y, -3.8);
     } else if (f === 1) {
@@ -1246,7 +1343,12 @@ export function buildHospital(b: Builder): CastleData {
       b.group.add(ringLine);
       planter(-13.9, y, 6.1);
       planter(13.9, y, 6.1);
-      b.wheelchair(13.2, y, -6.0, -0.6, true);
+      scannedWheelchair(13.2, y, -6.0, -0.6, true);
+      scanDrawer(-3.5, y, 6.32, Math.PI); // 护士站后抽屉柜靠南墙
+      scanDrawer(3.5, y, 6.32, Math.PI);
+      scanMedBox(1.9, y + 1.1, 5.1, -0.4); // 护士站台面
+      scanCart(14.32, y, 0, -Math.PI / 2); // 靠东墙两房门之间
+      lightPool(0, y, 5.0, 3.2, 4.4, 0.08);
     } else {
       // 3F 住院部：导诊台（天井北侧）+ 等候 + 活动角
       counter(0, y, -5.3, 0, 4.6);
@@ -1258,6 +1360,10 @@ export function buildHospital(b: Builder): CastleData {
       hangingSign('住院部中央大厅', 'INPATIENT · 特护病房', 0, y + 3.05, 6.2, Math.PI, 3.2);
       planter(-13.9, y, -3.8);
       planter(13.9, y, -3.8);
+      scanCart(-14.32, y, -1.4, Math.PI / 2);
+      b.scanned('wheelchair_01', 14.32, y, 2.7, { ry: -Math.PI / 2 + 0.3, targetH: 1.0, darken: 0.84 });
+      scanMedBox(-1.7, y + 1.1, -5.3, 0.5); // 导诊台台面
+      lightPool(0, y, -5.0, 3.2, 4.4, 0.08);
       b.table(11.8, y, -4.6, 1.9, 1.0, 0.2);
       b.chair(10.7, y, -4.6, Math.PI / 2);
       b.chair(12.9, y, -4.6, -Math.PI / 2);
@@ -1307,11 +1413,27 @@ export function buildHospital(b: Builder): CastleData {
         `${f + 1}F`, -14, y + 2.85, cz, 0, 3.0,
       );
       hangingSign('安全出口 →', 'EXIT · 四角楼梯', 20, y + 2.85, cz, 0, 2.4);
-      // 灭火器+垃圾桶（走廊端部贴墙）
+      // 灭火器+垃圾桶（走廊端部贴墙；垃圾桶最高档换扫描金属桶）
       for (const ex of [-26.8, 26.8]) {
         b.cyl(0.085, 0.095, 0.46, hm.red, ex, y + 0.23, cz + sz * 0.72, { seg: 10 });
-        b.cyl(0.19, 0.15, 0.5, hm.darkMetal, ex + (ex < 0 ? 0.55 : -0.55), y + 0.25, cz + sz * 0.72, { seg: 10 });
+        const binX = ex + (ex < 0 ? 0.55 : -0.55);
+        const bin = b.cyl(0.19, 0.15, 0.5, hm.darkMetal, binX, y + 0.25, cz + sz * 0.72, { seg: 10 });
+        b.replaceable(bin);
+        scanTrash(binX, y, cz + sz * 0.68, ex * 0.1);
       }
+      // 走廊靠墙扫描件（Ma 明令走廊无衣柜；轮椅/推车贴大厅侧墙，
+      // 避开大厅洞口 x=-10/0/10 与房门轴，不加碰撞、不挡通行宽度）
+      if (sz < 0) {
+        b.scanned('wheelchair_01', f === 1 ? 20.5 : -20.5, y, -7.52,
+          { ry: (f === 1 ? -Math.PI / 2 : Math.PI / 2) + 0.25, targetH: 1.0, darken: 0.84 });
+        scanCart(f === 1 ? -20.5 : 20.5, y, -7.5, 0.08);
+      } else if (f > 0) { // 1F 南走廊已在出生布置里放过，避免重复
+        scanCart(f === 1 ? 20.5 : -20.5, y, 7.5, -0.06);
+        b.scanned('wheelchair_01', f === 1 ? -20.5 : 20.5, y, 7.52,
+          { ry: (f === 1 ? Math.PI / 2 : -Math.PI / 2) - 0.2, targetH: 1.0, darken: 0.84 });
+      }
+      lightPool(-12, y, cz, 2.6, 2.2, 0.06);
+      lightPool(12, y, cz, 2.6, 2.2, 0.06);
     }
   };
 
@@ -1970,7 +2092,8 @@ export function buildHospital(b: Builder): CastleData {
     const isExcluded = (o: THREE.Object3D): boolean => {
       let cur: THREE.Object3D | null = o;
       while (cur) {
-        if (excludedRoots.has(cur) || cur.name === 'portrait') return true;
+        // replaceable 程序道具不合并：合并后隐藏组无效，扫描件会与方块件重叠
+        if (excludedRoots.has(cur) || cur.name === 'portrait' || cur.userData.replaceable) return true;
         cur = cur.parent;
       }
       return false;

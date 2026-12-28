@@ -211,6 +211,51 @@ export function buildCastleNew(b: Builder): CastleData {
   const cm = makeMats(b);
   const doors: DoorSpec[] = [];
 
+  // ---------- 真实扫描陈设（最高档懒加载，Poly Haven CC0） ----------
+  // swap：先建程序家具（碰撞/可站面照旧），把本次新增的根节点全部标 replaceable，
+  // 扫描件加载成功后程序件隐藏、失败保留。扫描件落在原碰撞足迹内，不挡门/走廊/祭坛动线。
+  // 注：Barrel_01 下载到的是红色爆炸桶（带警示三角贴图），放进中世纪酒窖必假，
+  // 故酒桶保留程序木桶不换装，等共享层补木桶变体再换。
+  type ScanOpts = { ry?: number; targetH?: number; scale?: number; darken?: number; centerY?: boolean };
+  type ScanPlace = [string, number, number, number, ScanOpts?];
+  const swap = (build: () => void, places: ScanPlace[]) => {
+    const before = b.group.children.length;
+    build();
+    for (const c of b.group.children.slice(before)) {
+      b.replaceable(c);
+      // 距离剔除每帧按距离写 visible，会盖掉最高档的 replaceable 隐藏（程序件与扫描件重叠）
+      c.userData.noCull = true;
+    }
+    for (const [model, x, y, z, opts] of places) b.scanned(model, x, y, z, opts ?? {});
+  };
+  const scanExtra = (model: string, x: number, y: number, z: number, opts: ScanOpts = {}) =>
+    b.scanned(model, x, y, z, opts);
+  // 扶手椅 0.85×1.07×0.77（浅灰布面压暗融入暗厅）；哥特柜 1.72×2.36×1.02；
+  // 哥特床 1.49×1.53×2.04 按真实比例 targetH 1.45（压到 1.2 床长只剩 1.6m 像童床）；
+  // 木箱 0.83×0.35×0.41 是浅箱，scale 1.15 叠两层才有箱堆量感；
+  // 雕像 1.48×1.74×1.56 石像鬼，足迹大只放开阔处；烛台三联宽约 1.2m 原始，桌面 targetH 0.38；
+  // 提灯 0.12×0.29，桌面 targetH 0.42。
+  const armchair = (x: number, y: number, z: number, ry: number): ScanPlace =>
+    ['ArmChair_01', x, y, z, { ry, targetH: 1.1, darken: 0.68 }];
+  const cabinet = (x: number, y: number, z: number, ry: number): ScanPlace =>
+    ['GothicCabinet_01', x, y, z, { ry, targetH: 2.0, darken: 0.8 }];
+  const gothicBed = (x: number, y: number, z: number, ry: number): ScanPlace =>
+    ['GothicBed_01', x, y, z, { ry, targetH: 1.45, darken: 0.78 }];
+  const crateStack = (x: number, y: number, z: number, ry: number, layers = 2): ScanPlace[] => {
+    const out: ScanPlace[] = [];
+    for (let i = 0; i < layers; i++) {
+      out.push(['wooden_crate_01', x, y + i * 0.4, z,
+        { ry: ry + (i % 2 ? 0.22 : 0), scale: 1.15, darken: 0.72 }]);
+    }
+    return out;
+  };
+  const statueScan = (x: number, y: number, z: number, ry: number, h = 1.8): ScanPlace =>
+    ['gothic_statue', x, y, z, { ry, targetH: h, darken: 0.72 }];
+  const candleholders = (x: number, y: number, z: number, ry: number) =>
+    scanExtra('brass_candleholders', x, y, z, { ry, targetH: 0.38, darken: 0.85 });
+  const lantern = (x: number, y: number, z: number, ry = 0) =>
+    scanExtra('Lantern_01', x, y, z, { ry, targetH: 0.42, darken: 0.85 });
+
   // ---------- 基础 helper ----------
   /** 楼板（厚 0.4：顶面石砖/木地板，底面深色木梁天花） */
   const slab = (x0: number, x1: number, z0: number, z1: number, topY: number, topMat = m.floor) => {
@@ -950,8 +995,16 @@ export function buildCastleNew(b: Builder): CastleData {
     for (const sx of [-3.2, 3.2]) {
       b.cyl(0.5, 0.36, 1.0, cm.darkMetal, sx, 0.5, 20.6, { collide: true, seg: 10 });
       b.candle(sx, 1.04, 20.6, false);
-      b.crate(sx * 3.4, 0, 22.9, 0.9, sx * 0.1);
+      // 出生第一眼前景：火盆两侧木箱堆+木桶成组（箱堆换扫描件，桶保留程序木桶）
+      swap(() => b.crate(sx * 3.4, 0, 22.9, 0.9, sx * 0.1),
+        crateStack(sx * 3.4, 0, 22.9, sx * 0.1, 2));
       b.barrel(sx * 3.4 + (sx < 0 ? -1.1 : 1.1), 0, 22.7);
+    }
+    // 出生第一眼纵深：吊桥两端桥柱顶提灯成对重复（前景→门洞→大厅吊灯三层光池），
+    // 灯内程序蜡烛给真实光源池供光；提灯加载失败时只剩烛光，不缺件
+    for (const sx of [-1.82, 1.82]) for (const pz of [19.4, 16.2]) {
+      lantern(sx, 1.06, pz, sx > 0 ? 0.4 : -0.3);
+      b.candle(sx, 1.1, pz, false);
     }
     const deadTree = (x: number, z: number, s = 1, gnarl = false) => {
       const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.14 * s, 0.3 * s, 3.4 * s, 7),
@@ -1180,8 +1233,9 @@ export function buildCastleNew(b: Builder): CastleData {
         b.wineRack(-26.25, y, -22.2, Math.PI / 2);
         b.wineRack(-26.25, y, -19.7, Math.PI / 2);
         b.barrel(-9.6, y, -22.6); b.barrel(-10.5, y, -21.8); b.barrel(-9.7, y, -20.9);
-        b.crate(-11.8, y, -22.7, 0.9, 0.2);
-        b.sideboard(-11, y, -14.55, Math.PI);
+        swap(() => b.crate(-11.8, y, -22.7, 0.9, 0.2), crateStack(-11.8, y, -22.7, 0.2, 2));
+        swap(() => b.sideboard(-11, y, -14.55, Math.PI), [cabinet(-11, y, -14.72, Math.PI)]);
+        lantern(-20.2, y + 0.825, -19, 0.5); // 长桌西端提灯（避开桌上烛台/书堆）
         b.chandelier(-17.4, y + 4.05, -19);
         for (const px of [-21, -17.4, -13.8]) {
           b.cyl(0.02, 0.02, 1.1, cm.darkMetal, px, y + 4.45, -16.6, { seg: 6 });
@@ -1192,9 +1246,10 @@ export function buildCastleNew(b: Builder): CastleData {
       case 'prep': {
         b.table(-27, y, -10.5, 3.4, 1.2, 0.1);
         b.bookshelf(-33.57, y, -11.5, Math.PI / 2, 3.0);
-        b.crate(-22.2, y, -13, 0.9, 0.3); b.crate(-22.2, y + 0.9, -13, 0.75, -0.2);
+        swap(() => { b.crate(-22.2, y, -13, 0.9, 0.3); b.crate(-22.2, y + 0.9, -13, 0.75, -0.2); },
+          crateStack(-22.2, y, -13, 0.3, 3));
         b.barrel(-31.5, y, -7.9); b.barrel(-30.5, y, -7.8);
-        b.sideboard(-24.5, y, -7.55, 0);
+        swap(() => b.sideboard(-24.5, y, -7.55, 0), [cabinet(-24.5, y, -7.72, 0)]);
         b.candle(-33.6, y + 2.7, -9); b.candle(-20.4, y + 2.7, -12);
         break;
       }
@@ -1202,7 +1257,8 @@ export function buildCastleNew(b: Builder): CastleData {
         for (const bz of [-5.8, -3.4, -1.0]) b.bed(-32.55, y, bz, Math.PI / 2, 0.92);
         weaponRack(-20.55, y, -5.5, -Math.PI / 2, 2.6);
         b.table(-27, y, -3.5, 2.6, 1.2, 0);
-        b.chair(-27, y, -2.4, Math.PI); b.chair(-28.2, y, -3.5, Math.PI / 2);
+        swap(() => b.chair(-27, y, -2.4, Math.PI), [armchair(-27, y, -2.35, Math.PI)]);
+        b.chair(-28.2, y, -3.5, Math.PI / 2);
         b.armor(-21.6, y, -6.3, -Math.PI / 2);
         b.shield(-27, y + 2.9, -6.82, 0);
         b.candle(-33.6, y + 2.7, -3.5);
@@ -1215,7 +1271,8 @@ export function buildCastleNew(b: Builder): CastleData {
         b.table(-27, y, 3.8, 2.8, 1.3, 0.08);
         b.armor(-23.5, y, 14.6, Math.PI); b.armor(-20.8, y, 14.6, Math.PI);
         b.armor(-33, y, 6.4, Math.PI / 2);
-        b.crate(-21.5, y, 1.2, 0.95, 0.15); b.crate(-21.5, y + 0.95, 1.2, 0.8, -0.1);
+        swap(() => { b.crate(-21.5, y, 1.2, 0.95, 0.15); b.crate(-21.5, y + 0.95, 1.2, 0.8, -0.1); },
+          crateStack(-21.5, y, 1.2, 0.15, 3));
         b.barrel(-10.2, y, 14.8); b.barrel(-11.2, y, 14.6);
         b.shield(-27, y + 3.0, -0.18 + 0.36, 0);
         b.banner(-17, y + 3.4, 15.72, Math.PI, 0.05);
@@ -1257,10 +1314,11 @@ export function buildCastleNew(b: Builder): CastleData {
             b.rubble(cx + 1.1, 0.7, -3.1, 41, 0.8);
             b.rubble(cx - 2.9, 0, -6.2, 43, 1.05);
             b.registerStandable(cx, -4, 1.9, 1.9, 0, 0.75);
-            b.statue(cx, 0.75, -4, Math.PI);
+            swap(() => b.statue(cx, 0.75, -4, Math.PI), [statueScan(cx, 0.75, -4, Math.PI, 1.65)]);
           }
           b.bench(cx - 3.4, 0, 3.8, 0); b.bench(cx + 3.4, 0, 3.8, 0);
-          b.crate(cx + sx * 4.6, 0, -12.6, 0.9, 0.2);
+          swap(() => b.crate(cx + sx * 4.6, 0, -12.6, 0.9, 0.2),
+            crateStack(cx + sx * 4.6, 0, -12.6, 0.2, 2));
           b.barrel(cx - sx * 4.7, 0, -12.4);
           b.rubble(cx + 2.6, 0, -9.5, idx * 3 + 1, 1.1);
           b.vinePatch(cx - sx * 5.8, 1.8, -8, sx < 0 ? Math.PI / 2 : -Math.PI / 2, 2.6, 4.0);
@@ -1286,13 +1344,25 @@ export function buildCastleNew(b: Builder): CastleData {
         b.chandelier(0, y + 4.05, -11.5);
         b.chandelier(0, y + 4.05, -4.5);
         tallPillar(-5.6, y, -8); tallPillar(5.6, y, -8);
+        // 宴会厅北段两侧哥特柜成对（边柜作碰撞对照，柜深 0.86 落在边柜足迹内，
+        // 两侧通道各剩约 2.5m；北墙边柜上有钥匙不换）
+        swap(() => b.sideboard(-7.15, y, -17.5, Math.PI / 2), [cabinet(-7.3, y, -17.5, Math.PI / 2)]);
+        swap(() => b.sideboard(7.15, y, -17.5, -Math.PI / 2), [cabinet(7.3, y, -17.5, -Math.PI / 2)]);
+        candleholders(0, y + 0.825, -12.15, Math.PI / 2);
+        candleholders(0, y + 0.825, -3.85, Math.PI / 2);
         break;
       }
       case 'mainhall': {
         tallPillar(-5.6, y, 2.5); tallPillar(5.6, y, 2.5);
         b.armor(-7, y, 5, Math.PI / 2); b.armor(7, y, 5, -Math.PI / 2);
-        b.statue(-5.6, y, -0.2, Math.PI / 2);
-        b.bench(-6.8, y, 2.5, Math.PI / 2); b.bench(6.8, y, 2.5, -Math.PI / 2);
+        swap(() => b.statue(-5.6, y, -0.2, Math.PI / 2), [statueScan(-6.15, y, -0.35, Math.PI / 2)]);
+        // 两侧长椅换成对扶手椅朝向厅心（真实大厅靠墙座椅组，碰撞沿用长椅）
+        swap(() => b.bench(-6.8, y, 2.5, Math.PI / 2),
+          [armchair(-6.75, y, 1.75, Math.PI / 2 - 0.18), armchair(-6.75, y, 3.3, Math.PI / 2 + 0.15)]);
+        swap(() => b.bench(6.8, y, 2.5, -Math.PI / 2),
+          [armchair(6.75, y, 1.75, -Math.PI / 2 + 0.15), armchair(6.75, y, 3.3, -Math.PI / 2 - 0.18)]);
+        // 东侧补一尊石像鬼与西侧对称（程序雕像作碰撞对照）
+        swap(() => b.statue(5.6, y, -0.2, -Math.PI / 2), [statueScan(6.15, y, -0.35, -Math.PI / 2)]);
         b.rug(0, y, 2.5, 4.6, 6.4);
         b.banner(-7.78, y + 3.6, 0.2, Math.PI / 2, 0.05);
         b.banner(7.78, y + 3.6, 0.2, -Math.PI / 2, -0.05);
@@ -1303,7 +1373,16 @@ export function buildCastleNew(b: Builder): CastleData {
         b.armor(-6.6, y, 14.7, Math.PI); b.armor(6.6, y, 14.7, Math.PI);
         b.table(-5.6, y, 9, 2.4, 1.15, 0.1);
         b.fireplace(7.4, y, 8.6, -Math.PI / 2);
-        b.crate(-6.8, y, 12.6, 0.95, 0.2); b.barrel(-6.9, y, 7.2);
+        swap(() => b.crate(-6.8, y, 12.6, 0.95, 0.2), crateStack(-6.8, y, 12.6, 0.2, 2));
+        b.barrel(-6.9, y, 7.2);
+        // 正门内侧石像鬼成对迎客（出生第一眼透过门洞的纵深锚点，中央动线全空）
+        swap(() => b.statue(-5.2, y, 14.8, 0), [statueScan(-5.2, y, 14.8, 0.12)]);
+        swap(() => b.statue(5.2, y, 14.8, 0), [statueScan(5.2, y, 14.8, -0.12)]);
+        candleholders(-5.6, y + 0.825, 9, 0.1);
+        lantern(-4.85, y + 0.825, 9.35, 0.7);
+        // 壁炉前扶手椅对（斜对炉火，长椅作碰撞对照）
+        swap(() => b.bench(6.55, y, 8.6, -Math.PI / 2),
+          [armchair(6.35, y, 7.55, Math.PI / 2 - 0.55), armchair(6.35, y, 9.65, Math.PI / 2 + 0.55)]);
         b.rug(0, y, 11, 4.4, 8.5);
         b.banner(-7.78, y + 3.6, 11, Math.PI / 2, -0.04);
         b.banner(7.78, y + 3.6, 12.5, -Math.PI / 2, 0.04);
@@ -1316,13 +1395,15 @@ export function buildCastleNew(b: Builder): CastleData {
         for (const pz of [-19.2, -16.6]) for (const px of [13.2, 21.6]) {
           b.bench(px, y, pz, Math.PI);
         }
-        b.statue(10.2, y, -22.4, 0.4); b.statue(24.6, y, -22.4, -0.4);
+        swap(() => b.statue(10.2, y, -22.4, 0.4), [statueScan(10.35, y, -22.55, 0.4)]);
+        swap(() => b.statue(24.6, y, -22.4, -0.4), [statueScan(24.45, y, -22.55, -0.4)]);
         archWindow(12, y + 3.1, -23.7, 0, 1.7, 4.4);
         archWindow(17.4, y + 3.1, -23.7, 0, 1.9, 4.6);
         archWindow(22.8, y + 3.1, -23.7, 0, 1.7, 4.4);
         b.rug(17.4, y, -18, 2.2, 8.5);
         b.table(20.8, y, -15.2, 1.8, 0.95, -0.08);
         b.candle(16.5, y + 1.19, -22.7, false); b.candle(18.3, y + 1.19, -22.7, false);
+        candleholders(17.4, y + 1.15, -22.38, 0);
         b.chandelier(17.4, y + 4.05, -18);
         break;
       }
@@ -1335,10 +1416,12 @@ export function buildCastleNew(b: Builder): CastleData {
         break;
       }
       case 'servantstore': {
-        b.crate(23, y, -5.8, 0.95, 0.2); b.crate(23, y + 0.95, -5.8, 0.8, -0.15);
-        b.crate(31, y, -1.2, 0.9, -0.3);
+        swap(() => { b.crate(23, y, -5.8, 0.95, 0.2); b.crate(23, y + 0.95, -5.8, 0.8, -0.15); },
+          crateStack(23, y, -5.8, 0.2, 3));
+        swap(() => b.crate(31, y, -1.2, 0.9, -0.3), crateStack(31, y, -1.2, -0.3, 2));
         b.barrel(32.6, y, -5.9); b.barrel(31.5, y, -6.1);
-        b.bookshelf(33.57, y, -3.5, -Math.PI / 2, 3.2);
+        swap(() => b.bookshelf(33.57, y, -3.5, -Math.PI / 2, 3.2),
+          [cabinet(33.32, y, -3.5, -Math.PI / 2)]);
         b.dustSheet(26.5, y, -3.2, 0.4, 2.0, 1.1, 1.0);
         b.candle(20.4, y + 2.7, -1.5);
         break;
@@ -1354,7 +1437,7 @@ export function buildCastleNew(b: Builder): CastleData {
         hayBale(23.5, y, 13.8, 0.3); hayBale(25, y, 14.4, -0.2); hayBale(24.2, y + 0.62, 14.1, 0.5);
         b.table(14.5, y, 13.6, 2.2, 1.1, -0.06);
         b.barrel(10, y, 8.2); b.barrel(11.1, y, 8);
-        b.crate(24, y, 1.1, 0.9, 0.25);
+        swap(() => b.crate(24, y, 1.1, 0.9, 0.25), crateStack(24, y, 1.1, 0.25, 2));
         const wheel = new THREE.Mesh(new THREE.TorusGeometry(0.72, 0.07, 7, 18), m.darkWood);
         wheel.position.set(20.45, y + 0.88, 12.5);
         wheel.rotation.y = Math.PI / 2;
@@ -1365,22 +1448,27 @@ export function buildCastleNew(b: Builder): CastleData {
       }
       case 'master': case 'mistress': {
         const sx = cx < 0 ? -1 : 1;
-        b.bed(cx - sx * 4.5, y, -22.28, 0, 1.12);
+        swap(() => b.bed(cx - sx * 4.5, y, -22.28, 0, 1.12),
+          [gothicBed(cx - sx * 4.5, y, -22.75, 0)]);
         b.fireplace(sx < 0 ? -26.18 : 26.18, y, -19, sx < 0 ? Math.PI / 2 : -Math.PI / 2);
-        b.sideboard(cx + sx * 3.4, y, -14.55, Math.PI); // 避开南墙门洞（原位正堵门）
-        b.sofa(cx, y, -18.6, Math.PI);
+        swap(() => b.sideboard(cx + sx * 3.4, y, -14.55, Math.PI), // 避开南墙门洞（原位正堵门）
+          [cabinet(cx + sx * 3.4, y, -14.72, Math.PI)]);
+        swap(() => b.sofa(cx, y, -18.6, Math.PI),
+          [armchair(cx - 0.68, y, -18.6, Math.PI + 0.14), armchair(cx + 0.68, y, -18.6, Math.PI - 0.14)]);
+        candleholders(cx, y + 0.825, -16.8, 0.06);
         b.table(cx - sx * 0.2, y, -16.8, 2.2, 1.1, 0.06);
         b.rug(cx, y, -19.5, 6.5, 5.5);
         b.portrait(cx - sx * 4.5, y + 3.3, -23.78, 0, idx, 1.5, 2.0);
         b.portrait(sx < 0 ? -8.22 : 8.22, y + 3.0, -19, sx < 0 ? Math.PI / 2 : -Math.PI / 2, idx + 1, 1.2, 1.7);
         b.chandelier(cx, y + 4.05, -19);
-        b.crate(cx + sx * 7.6, y, -22.8, 0.85, 0.2);
+        swap(() => b.crate(cx + sx * 7.6, y, -22.8, 0.85, 0.2),
+          crateStack(cx + sx * 7.6, y, -22.8, 0.2, 2));
         break;
       }
       case 'bath': {
         b.bathtub(-27.5, y, -11, 0.12);
         b.barrel(-31.8, y, -13); b.barrel(-30.7, y, -13.2);
-        b.sideboard(-33.45, y, -11, Math.PI / 2);
+        swap(() => b.sideboard(-33.45, y, -11, Math.PI / 2), [cabinet(-33.3, y, -11, Math.PI / 2)]);
         b.dustSheet(-31.5, y, -8.2, 0.9, 1.8, 0.7, 1.5);
         const mirror = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 1.7), cm.glass);
         mirror.position.set(-21.5, y + 2.5, -13.8);
@@ -1393,9 +1481,12 @@ export function buildCastleNew(b: Builder): CastleData {
         for (const [pz, pi] of [[-5.9, 0], [-3.5, 1], [-1.1, 2]] as const) {
           b.portrait(-33.78, y + 3.0, pz, Math.PI / 2, pi + idx, 1.45, 2.1, pi === 1 ? 0.13 : pi === 2 ? -0.07 : 0.04);
         }
-        b.statue(-24.5, y, -5.6, Math.PI / 2); // 避开隔墙门洞 x=-27
-        b.statue(-24.5, y, -1.4, Math.PI / 2);
-        b.bench(-29.5, y, -3.5, Math.PI / 2);
+        swap(() => b.statue(-24.5, y, -5.6, Math.PI / 2), // 避开隔墙门洞 x=-27
+          [statueScan(-24.5, y, -5.6, Math.PI / 2)]);
+        swap(() => b.statue(-24.5, y, -1.4, Math.PI / 2),
+          [statueScan(-24.5, y, -1.4, Math.PI / 2)]);
+        swap(() => b.bench(-29.5, y, -3.5, Math.PI / 2),
+          [armchair(-29.5, y, -4.25, Math.PI / 2 - 0.12), armchair(-29.5, y, -2.75, Math.PI / 2 + 0.12)]);
         b.banner(-20.22, y + 3.6, -6, -Math.PI / 2, 0.05);
         b.banner(-20.22, y + 3.6, -1, -Math.PI / 2, -0.05);
         b.chandelier(-27, y + 4.05, -3.5);
@@ -1403,9 +1494,13 @@ export function buildCastleNew(b: Builder): CastleData {
       }
       case 'guest': {
         const sx = cx < 0 ? -1 : 1;
-        b.bed(sx < 0 ? -32.38 : 17.2, y, sx < 0 ? 3.2 : 13.9, sx < 0 ? Math.PI / 2 : Math.PI, 1.05);
-        b.sideboard(sx < 0 ? -24 : 12.5, y, sx < 0 ? 0.55 : 15.45, sx < 0 ? 0 : Math.PI);
-        b.sofa(sx < 0 ? -16 : 16, y, 11.5, Math.PI);
+        swap(() => b.bed(sx < 0 ? -32.38 : 17.2, y, sx < 0 ? 3.2 : 13.9, sx < 0 ? Math.PI / 2 : Math.PI, 1.05),
+          [gothicBed(sx < 0 ? -32.8 : 17.2, y, sx < 0 ? 3.2 : 14.7, sx < 0 ? Math.PI / 2 : Math.PI)]);
+        swap(() => b.sideboard(sx < 0 ? -24 : 12.5, y, sx < 0 ? 0.55 : 15.45, sx < 0 ? 0 : Math.PI),
+          [cabinet(sx < 0 ? -24 : 12.5, y, sx < 0 ? 0.72 : 15.28, sx < 0 ? 0 : Math.PI)]);
+        swap(() => b.sofa(sx < 0 ? -16 : 16, y, 11.5, Math.PI),
+          [armchair((sx < 0 ? -16 : 16) - 0.68, y, 11.5, Math.PI + 0.14),
+           armchair((sx < 0 ? -16 : 16) + 0.68, y, 11.5, Math.PI - 0.14)]);
         b.table(sx < 0 ? -16 : 15.2, y, 13.2, 2.2, 1.1, -0.05);
         b.bookshelf(sx < 0 ? -9.55 : 24.5, y, 15.53, Math.PI, 2.6);
         b.rug(sx < 0 ? -16 : 16, y, 12, 5.5, 4.5);
@@ -1419,7 +1514,9 @@ export function buildCastleNew(b: Builder): CastleData {
         b.bookshelf(6.3, y, -23.57, 0, 3.0);
         b.bookshelf(7.59, y, -19, -Math.PI / 2, 3.0);
         b.table(5.4, y, -1.6, 2.4, 1.15, Math.PI / 2);
-        b.chair(4.3, y, -1.6, Math.PI / 2);
+        swap(() => b.chair(4.3, y, -1.6, Math.PI / 2), [armchair(4.25, y, -1.6, Math.PI / 2)]);
+        candleholders(-1.2, y + 0.825, -10.75, Math.PI / 2);
+        candleholders(-1.2, y + 0.825, -3.25, Math.PI / 2);
         b.banner(-7.78, y + 3.6, -8, Math.PI / 2, 0.04);
         b.banner(7.78, y + 3.6, -8, -Math.PI / 2, -0.04);
         b.portrait(-7.78, y + 3.2, -12, Math.PI / 2, idx + 2, 1.6, 2.1);
@@ -1429,7 +1526,8 @@ export function buildCastleNew(b: Builder): CastleData {
       }
       case 'terracehall': {
         for (const bx of [-5, 0, 5]) b.bench(bx, y, 14.6, Math.PI);
-        b.statue(-6.8, y, 8, Math.PI / 2); b.statue(6.8, y, 8, -Math.PI / 2);
+        swap(() => b.statue(-6.8, y, 8, Math.PI / 2), [statueScan(-6.7, y, 8, Math.PI / 2)]);
+        swap(() => b.statue(6.8, y, 8, -Math.PI / 2), [statueScan(6.7, y, 8, -Math.PI / 2)]);
         b.armor(-7, y, 3, Math.PI / 2); b.armor(7, y, 3, -Math.PI / 2);
         b.rug(0, y, 9, 6, 11);
         b.banner(-7.78, y + 3.6, 9, Math.PI / 2, 0.05);
@@ -1445,7 +1543,7 @@ export function buildCastleNew(b: Builder): CastleData {
         b.sideboard(14, y, -23.42, 0);
         b.armor(9.2, y, -23, Math.PI / 4); b.armor(18.8, y, -15.2, -Math.PI * 0.75);
         b.shield(14, y + 3.2, -23.78, 0);
-        b.crate(9.4, y, -15.3, 0.85, 0.2);
+        swap(() => b.crate(9.4, y, -15.3, 0.85, 0.2), crateStack(9.4, y, -15.3, 0.2, 2));
         b.chandelier(14, y + 4.05, -19);
         break;
       }
@@ -1459,7 +1557,9 @@ export function buildCastleNew(b: Builder): CastleData {
         b.bookshelf(30.2, y, -4.55, Math.PI, 2.8);
         b.table(24.2, y, -9.5, 3.2, 1.4, 0.04);
         b.table(29.6, y, -9.5, 3.2, 1.4, -0.04);
-        b.chair(24.2, y, -8.2, Math.PI); b.chair(29.6, y, -10.8, 0);
+        swap(() => b.chair(24.2, y, -8.2, Math.PI), [armchair(24.2, y, -8.15, Math.PI)]);
+        swap(() => b.chair(29.6, y, -10.8, 0), [armchair(29.6, y, -10.85, 0)]);
+        lantern(28.55, y + 0.825, -9.5, -0.4);
         b.bookStack(25.1, y + 0.825, -9.4, 0.3);
         b.bookStack(28.8, y + 0.825, -9.7, -0.2);
         b.grandClock(20.6, y, -15.6, Math.PI / 2);
@@ -1480,11 +1580,12 @@ export function buildCastleNew(b: Builder): CastleData {
       case 'sewing': {
         b.table(27, y, 3.5, 3.4, 1.4, 0.05);
         mannequin(23.5, y, 2, 0.4); mannequin(30.5, y, 5, -0.6);
-        b.sideboard(27, y, 5.5, Math.PI);
+        swap(() => b.sideboard(27, y, 5.5, Math.PI), [cabinet(27, y, 5.32, Math.PI)]);
         for (let i = 0; i < 4; i++) {
           b.cyl(0.16, 0.16, 1.5, i % 2 ? b.crimson : m.clothWhite, 21.2, y + 0.75, 1.8 + i * 0.45, { seg: 9 });
         }
-        b.chair(27, y, 2.2, 0); b.chair(28.4, y, 4.8, Math.PI);
+        swap(() => b.chair(27, y, 2.2, 0), [armchair(27, y, 2.15, 0)]);
+        b.chair(28.4, y, 4.8, Math.PI);
         b.candle(33.6, y + 2.7, 3.5);
         break;
       }
@@ -1494,7 +1595,7 @@ export function buildCastleNew(b: Builder): CastleData {
         displayCase(-12.3, y, -19, Math.PI / 2, 5.2);
         b.table(-17.4, y, -15.6, 3.0, 1.25, 0);
         b.bookshelf(-9.45, y, -23.57, 0, 2.4);
-        b.crate(-25.4, y, -22.8, 0.9, 0.2);
+        swap(() => b.crate(-25.4, y, -22.8, 0.9, 0.2), crateStack(-25.4, y, -22.8, 0.2, 2));
         b.chandelier(-17.4, y + 4.05, -19);
         break;
       }
@@ -1530,13 +1631,13 @@ export function buildCastleNew(b: Builder): CastleData {
       case 'observatory': {
         telescope(0, y, -11.5, 0);
         b.table(-5.2, y, -6.8, 2.6, 1.3, 0.35);
-        b.bookshelf(6.3, y, -23.57, 0, 3.0);
+        swap(() => b.bookshelf(6.3, y, -23.57, 0, 3.0), [cabinet(6.3, y, -23.5, 0)]);
         b.fireplace(-6.3, y, -23.38, 0);
         const globe = new THREE.Mesh(new THREE.SphereGeometry(0.55, 16, 12), m.stainedGlass);
         globe.position.set(5.2, y + 1.55, -6.5);
         b.group.add(globe);
         b.cyl(0.08, 0.3, 1.05, m.darkWood, 5.2, y + 0.53, -6.5, { collide: true, seg: 9 });
-        b.chair(-3.4, y, -8.6, 2.6);
+        swap(() => b.chair(-3.4, y, -8.6, 2.6), [armchair(-3.4, y, -8.6, 2.6)]);
         b.candle(-7.6, y + 2.7, -6.5); b.candle(7.6, y + 2.7, -6.5);
         break;
       }
@@ -1556,7 +1657,7 @@ export function buildCastleNew(b: Builder): CastleData {
         }
         b.grandClock(7.38, y, 2.8, -Math.PI / 2);
         b.table(-5.4, y, 2.2, 2.3, 1.15, -0.08);
-        b.crate(5.6, y, 3.1, 0.85, 0.2);
+        swap(() => b.crate(5.6, y, 3.1, 0.85, 0.2), crateStack(5.6, y, 3.1, 0.2, 2));
         b.candle(-7.6, y + 2.7, 2.5); b.candle(7.6, y + 2.7, -2.5);
         break;
       }
@@ -1575,8 +1676,8 @@ export function buildCastleNew(b: Builder): CastleData {
           });
         }
         mannequin(27, y, -9.5, 0.3);
-        b.sideboard(24, y, -7.55, Math.PI);
-        b.crate(32.4, y, -8.2, 0.85, 0.2);
+        swap(() => b.sideboard(24, y, -7.55, Math.PI), [cabinet(24, y, -7.72, Math.PI)]);
+        swap(() => b.crate(32.4, y, -8.2, 0.85, 0.2), crateStack(32.4, y, -8.2, 0.2, 2));
         const mirror = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 2.0), cm.glass);
         mirror.position.set(33.78, y + 1.9, -10.5);
         mirror.rotation.y = -Math.PI / 2;
@@ -1599,7 +1700,7 @@ export function buildCastleNew(b: Builder): CastleData {
         b.cyl(0.5, 0.5, 0.08, cm.glowAmber, 27.5, y + 1.02, -3.2, { seg: 14 });
         b.colliders.push({ minX: 26.85, maxX: 28.15, minZ: -3.85, maxZ: -2.55, minY: y, maxY: y + 1.15, blocksSight: false });
         b.candle(27.5, y + 1.25, -3.2, false);
-        b.crate(31.8, y, -6.2, 0.85, 0.2);
+        swap(() => b.crate(31.8, y, -6.2, 0.85, 0.2), crateStack(31.8, y, -6.2, 0.2, 2));
         b.barrel(21.6, y, -1.2);
         break;
       }
@@ -1636,7 +1737,7 @@ export function buildCastleNew(b: Builder): CastleData {
         }
         b.group.add(horse);
         b.colliders.push({ minX: 21.9, maxX: 23.3, minZ: 3.9, maxZ: 5.3, minY: y, maxY: y + 1.25, blocksSight: false });
-        b.crate(21.4, y, 0.9, 0.8, 0.3);
+        swap(() => b.crate(21.4, y, 0.9, 0.8, 0.3), crateStack(21.4, y, 0.9, 0.3, 2));
         b.candle(20.4, y + 2.6, 1);
         break;
       }
@@ -2117,7 +2218,8 @@ export function buildCastleNew(b: Builder): CastleData {
     const isExcluded = (o: THREE.Object3D): boolean => {
       let cur: THREE.Object3D | null = o;
       while (cur) {
-        if (excludedRoots.has(cur) || cur.name === 'portrait') return true;
+        // replaceable 程序家具不合并：合并进空间桶后最高档隐藏会整格消失
+        if (excludedRoots.has(cur) || cur.name === 'portrait' || cur.userData.replaceable) return true;
         cur = cur.parent;
       }
       return false;

@@ -167,12 +167,12 @@ export const MAPS: Record<MapId, MapTheme> = {
     hideName: '衣柜',
     noteName: '守夜须知',
     doorName: '前院铁门',
-    fogColor: 0x060b10,
-    fogDensity: 0.028,
-    hemiSky: 0x33454f,
-    hemiGround: 0x0b0e10,
-    hemiIntensity: 0.17, // 无假补光：实用光+手电布光，明暗死角
-    lampColor: 0xcfe2ee,
+    fogColor: 0x0a1016, // 冷蓝黑雾，不染暖色
+    fogDensity: 0.015, // 写实轮:室内纵深看得清,雾只吞前院远端
+    hemiSky: 0x42586a, // 冷色天光填充:暗部蓝灰层次,压住烛光橙(现实夜晚白平衡)
+    hemiGround: 0x161a1e,
+    hemiIntensity: 0.24, // 实用光+手电布光为主,半球光只给暗部冷层次不假补光
+    lampColor: 0xd6e4ec, // 实用光冷白(台灯/吊灯),暖色只留手持蜡烛小光池
     lampIntensity: 5.5,
     flashColor: 0xdcecf5,
     floors: 3,

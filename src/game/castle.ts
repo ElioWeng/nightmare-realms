@@ -6,6 +6,7 @@ import { buildHospital, hospitalGroundCandidates } from './hospital';
 import { buildSchool, schoolGroundCandidates } from './school';
 import { buildHouse, houseGroundCandidates } from './house';
 import { buildCastleNew, castleGroundCandidates } from './castleNew';
+import type { ScannedPlacement } from './scanned';
 
 export const DOOR_OPEN_ANGLE = 2.88; // 165°贴墙开足,不挡过道
 export interface Collider {
@@ -107,6 +108,7 @@ export interface CastleData {
   rain?: THREE.Points; // 学校室外雨丝（engine 下落动画+画质分档减量）
   houseWindows?: { id: number; sash: THREE.Group; baseY: number }[]; // 旧宅可开关窗扇
   houseAnomaly?: THREE.Group; // 旧宅阶段空间异变组
+  scannedPlacements?: ScannedPlacement[]; // 最高档真实扫描道具登记（engine 懒加载）
 }
 
 /** 学校解谜交互点（engine 状态机按 id 推进） */
@@ -387,6 +389,16 @@ export class Builder {
   group = new THREE.Group();
   colliders: Collider[] = [];
   standables: Standable[] = [];
+  /** 最高档真实扫描道具登记（碰撞仍走原碰撞体，加载失败保留程序道具） */
+  scannedPlacements: ScannedPlacement[] = [];
+  scanned(model: string, x: number, y: number, z: number, opts: Omit<ScannedPlacement, 'model' | 'x' | 'y' | 'z'> = {}) {
+    this.scannedPlacements.push({ model, x, y, z, ...opts });
+  }
+  /** 标记程序道具组：扫描模型加载成功后隐藏（被真实模型替换），失败则保留 */
+  replaceable<T extends THREE.Object3D>(obj: T): T {
+    obj.userData.replaceable = true;
+    return obj;
+  }
 
   /** 登记可站立顶面：本地偏移 (offX,offZ) 按 ry 旋转到世界坐标 */
   registerStandable(
@@ -2761,26 +2773,15 @@ export class Builder {
 export function buildMap(mapId: MapId): CastleData {
   CURRENT_MAP = mapId;
   const b = new Builder(mapId);
-  if (mapId === 'hospital') {
-    const data = buildHospital(b);
+  const finish = (data: CastleData) => {
+    data.scannedPlacements = b.scannedPlacements;
     STANDABLES = data.standables;
     return data;
-  }
-  if (mapId === 'castle') {
-    const data = buildCastleNew(b);
-    STANDABLES = data.standables;
-    return data;
-  }
-  if (mapId === 'school') {
-    const data = buildSchool(b);
-    STANDABLES = data.standables;
-    return data;
-  }
-  if (mapId === 'house') {
-    const data = buildHouse(b);
-    STANDABLES = data.standables;
-    return data;
-  }
+  };
+  if (mapId === 'hospital') return finish(buildHospital(b));
+  if (mapId === 'castle') return finish(buildCastleNew(b));
+  if (mapId === 'school') return finish(buildSchool(b));
+  if (mapId === 'house') return finish(buildHouse(b));
   // 以下为旧蓝图古堡实现（已停用，保留作回滚参考，不再被 buildMap 调用）
   const hosp = b.hosp;
   const m = b.mats;

@@ -9,6 +9,7 @@ import {
   Builder, hasLineOfSight, type CastleData, type MapRoom, type RoomDoor,
   type Wardrobe, type Waypoint, type GhostSpawnCandidate,
 } from './castle';
+import { repeatMat } from './textures';
 
 export const HOUSE = { halfW: 8, halfD: 6.25, floorH: 4, yardZ: -21.25 };
 const F = 4; // 楼层节距（系统层高）；室内净高靠吊顶面板 B1 2.4/1F 3.0/2F 2.8
@@ -40,6 +41,25 @@ export function houseGroundCandidates(x: number, z: number, standables: { cx: nu
 
 export function buildHouse(b: Builder): CastleData {
   const m = b.mats;
+  // 写实第三轮·色温校准（Ma 09:29 真机整屏橙红）：贴图本色是灰绿/灰木，
+  // 橙来自暖色乘子+强法线泥浆感。乘子全部拉回中性偏冷、法线压平，
+  // 烛光只在近墙留一小片暖黄，暗部靠冷色半球光分层（config house 主题）。
+  m.plaster.color.setHex(0x939da2); // 墙纸本色：灰青白，不再暖棕
+  m.plaster.normalScale.set(0.32, 0.32); // 墙面平整，消灭泥浆浮雕
+  m.plaster.aoMapIntensity = 0.55;
+  m.plaster.envMapIntensity = 0.35;
+  m.ceiling.color.setHex(0x828b90);
+  m.ceiling.normalScale.set(0.22, 0.22); // 天花平整只留水渍色差
+  m.ceiling.aoMapIntensity = 0.5;
+  m.darkWood.color.setHex(0x655e54); // 木色去橙：灰棕
+  m.darkWood.normalScale.set(0.45, 0.45);
+  m.floor.color.setHex(0x6b6359);
+  m.floor.normalScale.set(0.5, 0.5);
+  m.carpet.color.setHex(0x565a5e);
+  m.clothWhite.color.setHex(0x6f7478);
+  m.stone.color.setHex(0x767d81);
+  m.books.color.setHex(0x82868a);
+  m.wallLower.color.setHex(0x5c564e);
   const roomDoors: RoomDoor[] = [];
   const wardrobes: Wardrobe[] = [];
   const rooms: MapRoom[] = [];
@@ -47,17 +67,17 @@ export function buildHouse(b: Builder): CastleData {
   const houseWindows: NonNullable<CastleData['houseWindows']> = [];
   let doorId = 0, wid = 0;
   const gap = (c: number, w = 1.15): [number, number] => [c - w / 2, c + w / 2];
-  const addDoor = (floor: number, x: number, z: number, nx: number, nz: number, label: string) => {
-    const d = b.roomDoor(doorId++, floor, x, floor * F, z, nx, nz, 1.15, 1, (doorId % 3 === 0 ? 0.45 : 0), label);
+  const addDoor = (floor: number, x: number, z: number, nx: number, nz: number, label: string, anim?: number) => {
+    const d = b.roomDoor(doorId++, floor, x, floor * F, z, nx, nz, 1.15, 1, anim ?? (doorId % 3 === 0 ? 0.45 : 0), label);
     roomDoors.push(d);
     doorways.push({ floor, x, z, nx, nz });
     return d;
   };
   const coldLamp = new THREE.MeshStandardMaterial({
-    color: 0x2a3438, emissive: 0xbfe0f2, emissiveIntensity: 1.1, roughness: 0.5,
+    color: 0x2a3438, emissive: 0xbfe0f2, emissiveIntensity: 0.75, roughness: 0.5,
   });
   const practical = new THREE.MeshStandardMaterial({ // 床头灯/壁灯实用光（冷白，不暖黄）
-    color: 0x3a4046, emissive: 0xd6e6ee, emissiveIntensity: 1.5, roughness: 0.6,
+    color: 0x3a4046, emissive: 0xd6e6ee, emissiveIntensity: 0.85, roughness: 0.6,
   });
   const screenMat = new THREE.MeshStandardMaterial({
     color: 0x0c1418, emissive: 0x9fd4e8, emissiveIntensity: 0.85, roughness: 0.35,
@@ -69,16 +89,67 @@ export function buildHouse(b: Builder): CastleData {
     color: 0x36444c, emissive: 0x8fa8bc, emissiveIntensity: 0.35,
     roughness: 0.18, metalness: 0.15, envMapIntensity: 1.6,
   });
+  // 自建墙段（不用 b.wall 的 3.2m 大贴图块）：墙纸贴图块压到 1.35m 真实尺度，
+  // 斑驳纹样回到分米级；下半段木墙裙+压条给眼睛真实比例参照（B1 除外）。
+  // 碰撞/门洞/门楣与 b.wall 完全一致，只换材质重复与墙裙视觉。
   const wall = (axis: 'x' | 'z', fixed: number, a0: number, a1: number, y: number,
-    gaps: [number, number][] = []) =>
-    b.wall(axis, fixed, a0, a1, y, gaps, m.plaster, 0.3, { height: F, doorH: 2.2 });
+    gaps: [number, number][] = []) => {
+    const sorted = [...gaps].sort((p, q) => p[0] - q[0]);
+    const segments: [number, number][] = [];
+    let cur = a0;
+    for (const [ga, gb] of sorted) {
+      if (ga > cur) segments.push([cur, ga]);
+      cur = Math.max(cur, gb);
+    }
+    if (cur < a1) segments.push([cur, a1]);
+    const place = (pa: number, pb: number, y0: number, y1: number) => {
+      const len = pb - pa, mid = (pa + pb) / 2, h = y1 - y0;
+      const mat = repeatMat(m.plaster, Math.max(0.5, len / 1.35), Math.max(0.5, h / 1.35));
+      if (axis === 'x') b.box(len, h, 0.3, mat, mid, y0 + h / 2, fixed, { collide: true, blocksSight: h > 1.2, tag: 'wall' });
+      else b.box(0.3, h, len, mat, fixed, y0 + h / 2, mid, { collide: true, blocksSight: h > 1.2, tag: 'wall' });
+      if (y > 0 && y0 === y && h > 1.6) { // 木墙裙 0.92m + 压条（纯视觉，凸出墙面 2cm）
+        const panel = repeatMat(m.wallLower, Math.max(0.5, len / 1.1), 0.85);
+        const rail = repeatMat(m.darkWood, Math.max(0.5, len / 1.1), 0.3);
+        if (axis === 'x') {
+          b.box(len, 0.92, 0.34, panel, mid, y + 0.46, fixed);
+          b.box(len, 0.055, 0.37, rail, mid, y + 0.95, fixed);
+        } else {
+          b.box(0.34, 0.92, len, panel, fixed, y + 0.46, mid);
+          b.box(0.37, 0.055, len, rail, fixed, y + 0.95, mid);
+        }
+      }
+    };
+    for (const [pa, pb] of segments) place(pa, pb, y, y + F);
+    for (const [ga, gb] of sorted) {
+      place(ga, gb, y + 2.2, y + F); // 门楣
+      for (const edge of [ga + 0.06, gb - 0.06]) { // 门框
+        if (axis === 'x') b.box(0.12, 2.2, 0.4, repeatMat(m.darkWood, 0.4, 1.6), edge, y + 1.1, fixed);
+        else b.box(0.4, 2.2, 0.12, repeatMat(m.darkWood, 0.4, 1.6), fixed, y + 1.1, edge);
+      }
+    }
+  };
   const slab = (x0: number, x1: number, z0: number, z1: number, topY: number, mat = m.floor) => {
-    b.box(x1 - x0, 0.3, z1 - z0, [m.plaster, m.plaster, mat, m.ceiling, m.plaster, m.plaster],
+    const w = x1 - x0, d = z1 - z0;
+    const top = repeatMat(mat, Math.max(0.6, w / 2.6), Math.max(0.6, d / 2.6)); // 地板木板 ~18cm 宽
+    const under = repeatMat(m.ceiling, Math.max(0.6, w / 1.6), Math.max(0.6, d / 1.6));
+    b.box(w, 0.3, d, [m.plaster, m.plaster, top, under, m.plaster, m.plaster],
       (x0 + x1) / 2, topY - 0.15, (z0 + z1) / 2);
   };
   /** 吊顶面板（蓝图净高）+ 踢脚线 */
   const ceiling = (x0: number, x1: number, z0: number, z1: number, y: number) =>
-    b.box(x1 - x0, 0.12, z1 - z0, m.ceiling, (x0 + x1) / 2, y + 0.06, (z0 + z1) / 2);
+    b.box(x1 - x0, 0.12, z1 - z0,
+      repeatMat(m.ceiling, Math.max(0.6, (x1 - x0) / 1.6), Math.max(0.6, (z1 - z0) / 1.6)),
+      (x0 + x1) / 2, y + 0.06, (z0 + z1) / 2);
+  /** 天花木梁（真实结构：梁身+两端托座，底面 2.74m 不碰头） */
+  const beam = (x: number, y: number, z: number, len: number, alongX: boolean) => {
+    const mat = repeatMat(m.darkWood, len / 1.4, 0.35);
+    b.box(alongX ? len : 0.2, 0.2, alongX ? 0.2 : len, mat, x, y + 2.84, z, { shadow: true });
+    for (const s of [-1, 1]) {
+      const ex = alongX ? x + s * (len / 2 - 0.14) : x;
+      const ez = alongX ? z : z + s * (len / 2 - 0.14);
+      b.box(0.26, 0.3, 0.26, mat, ex, y + 2.68, ez, { shadow: true });
+    }
+  };
   const skirting = (x: number, y: number, z: number, len: number, alongX: boolean) =>
     b.box(alongX ? len : 0.06, 0.16, alongX ? 0.06 : len, m.darkWood, x, y + 0.08, z);
 
@@ -183,34 +254,59 @@ export function buildHouse(b: Builder): CastleData {
   b.box(1.5, 2.25, 0.14, m.darkWood, 0, F + 1.13, -6.25, { collide: true, blocksSight: true, shadow: true });
   b.box(0.3, 0.5, 0.06, m.iron, 0.45, F + 1.05, -6.14);
   b.box(1.1, 2.15, 0.12, m.darkWood, -2.9, F + 1.08, 6.25, { collide: true, blocksSight: true });
-  // 玄关 3.5×2.8
-  wall('z', -1.75, -6.25, -3.45, F, [gap(-4.8)]);
+  // 玄关 3.5×2.8。出生点 (0,F,-4.35) yaw=1.9 面朝西南西，正对客厅茶几/沙发；
+  // 西门洞必须对准这条视线轴（穿 x=-1.75 时 z≈-3.75），旧门洞 z=-4.8 错位
+  // 0.5m 且门扇关闭 = 出生整屏撞墙（Ma 09:29 截图根源）。门洞南移+出生半开。
+  wall('z', -1.75, -6.25, -3.45, F, [gap(-4.05)]);
   wall('z', 1.75, -6.25, -3.45, F);
   wall('x', -3.45, -1.75, 1.75, F, [gap(0)]);
-  addDoor(1, -1.75, -4.8, 1, 0, '客厅');
+  addDoor(1, -1.75, -4.05, 1, 0, '客厅', 0.88); // 出生时大开，第一眼看进客厅纵深
   addDoor(1, 0, -3.45, 0, 1, '玄关');
   b.box(0.09, 1.85, 0.09, m.darkWood, -1.35, F + 0.93, -5.8, { collide: true }); // 衣帽架
-  b.box(1.15, 1.0, 0.4, m.darkWood, 1.25, F + 0.5, -5.95, { collide: true, shadow: true }); // 鞋柜
-  b.box(0.55, 2.25, 0.38, m.darkWood, 1.35, F + 1.13, -3.85, { collide: true, blocksSight: true, shadow: true }); // 老式座钟
-  b.box(0.4, 0.4, 0.05, mirrorMat, 1.35, F + 1.85, -3.64);
-  b.box(2.0, 0.04, 1.6, m.carpet, 0, F + 0.03, -4.9); // 玄关地毯
+  b.replaceable(b.box(0.42, 1.12, 1.25, m.darkWood, 1.48, F + 0.56, -4.7, { collide: true, shadow: true })); // 玄关柜(程序版)
+  b.scanned('vintage_cabinet_01', 1.48, F, -4.7, { ry: -Math.PI / 2, targetH: 1.12, darken: 0.85 });
+  b.box(2.0, 0.04, 1.6, repeatMat(m.carpet, 1.4, 1.1), 0, F + 0.03, -4.9); // 玄关地毯
+  // 玄关西墙挂画（出生画面左前景墙面细节+真实尺度参照）
+  b.box(0.06, 1.0, 0.78, m.darkWood, -1.56, F + 1.78, -5.35, { shadow: true });
+  b.box(0.03, 0.88, 0.66, m.portraits[0], -1.52, F + 1.78, -5.35);
+  b.box(0.06, 0.72, 0.56, m.darkWood, -1.56, F + 1.68, -6.0, { shadow: true });
+  b.box(0.03, 0.6, 0.44, m.portraits[1], -1.52, F + 1.68, -6.0);
+  beam(0, F, -4.85, 3.5, true);
   lamp(0, F + 2.55, -4.85, true);
-  // 客厅（破沙发/壁炉/驱魔石雕祭坛）
+  // 客厅（沙发背对玄关作前景/茶几中景/电视+落地钟西墙背景/壁炉祭坛北侧）
   wall('x', 1.65, -8, -3.5, F, [gap(-5.5)]);
   wall('z', -1.75, -3.45, 1.65, F, [gap(-0.5)]);
   addDoor(1, -5.5, 1.65, 0, 1, '书房');
   addDoor(1, -1.75, -0.5, 1, 0, '客厅侧门');
-  b.box(2.5, 0.82, 1.0, m.carpet, -5.2, F + 0.41, -1.6, { collide: true, shadow: true }); // 破沙发
-  b.box(2.5, 0.55, 0.28, m.carpet, -5.2, F + 0.95, -2.05, { shadow: true });
-  addCrateHide(-5.2, F, -0.75, new THREE.Vector3(0, 0, 1)); // 沙发后暗角躲藏
-  b.box(1.7, 1.5, 0.55, m.stone, -7.65, F + 0.75, -3.6, { collide: true, blocksSight: true, shadow: true }); // 壁炉
-  b.box(0.95, 0.8, 0.2, m.iron, -7.35, F + 0.45, -3.6);
+  // 沙发朝西（朝电视/壁炉），出生第一眼是沙发背+茶几+电视的客厅纵深
+  b.replaceable(b.box(1.0, 0.48, 2.5, m.carpet, -3.55, F + 0.36, -2.55, { collide: true, shadow: true }));
+  b.replaceable(b.box(0.3, 0.78, 2.5, m.carpet, -3.08, F + 0.66, -2.55, { shadow: true }));
+  b.replaceable(b.box(1.0, 0.62, 0.3, m.carpet, -3.55, F + 0.55, -3.72, { shadow: true }));
+  b.replaceable(b.box(1.0, 0.62, 0.3, m.carpet, -3.55, F + 0.55, -1.38, { shadow: true }));
+  b.scanned('Sofa_01', -3.55, F, -2.55, { ry: -Math.PI / 2, targetH: 0.9, darken: 0.85 });
+  addCrateHide(-2.5, F, -2.55, new THREE.Vector3(1, 0, 0)); // 沙发后暗角躲藏（东侧窄道）
+  b.box(0.34, 0.07, 1.15, b.crimson, -3.1, F + 0.94, -2.2, { shadow: true }); // 沙发背搭毯（扫描沙发上也保留）
+  b.replaceable(b.box(0.68, 0.42, 1.32, m.darkWood, -4.85, F + 0.21, -2.55, { collide: true, shadow: true })); // 茶几(程序版)
+  b.scanned('CoffeeTable_01', -4.85, F, -2.55, { ry: Math.PI / 2, targetH: 0.45, darken: 0.88 });
+  b.box(2.9, 0.03, 3.5, repeatMat(m.carpet, 2, 2.4), -4.7, F + 0.025, -2.55); // 客厅地毯
+  // 电视+电视柜（西墙正对沙发，出生视线轴终点）
+  b.box(0.5, 0.5, 1.75, m.darkWood, -7.45, F + 0.25, -2.55, { collide: true, shadow: true });
+  b.replaceable(b.box(0.1, 0.68, 1.18, screenMat, -7.45, F + 0.86, -2.55, { shadow: true }));
+  b.scanned('Television_01', -7.45, F + 0.5, -2.55, { ry: Math.PI / 2, targetH: 0.7, darken: 0.55 }); // 白色机身压暗防跳戏
+  // 落地钟（西墙南段，出生画面右背景）
+  b.replaceable(b.box(0.42, 2.1, 0.64, m.darkWood, -7.66, F + 1.05, -0.72, { collide: true, blocksSight: true, shadow: true }));
+  b.scanned('vintage_grandfather_clock_01', -7.66, F, -0.72, { ry: -Math.PI / 2, targetH: 2.1, darken: 0.85 });
+  // 摇椅（西南角朝东北，画面右下中景）
+  b.replaceable(b.box(0.72, 0.95, 0.85, m.darkWood, -6.85, F + 0.48, 0.72, { collide: true, shadow: true, ry: 2.36 }));
+  b.scanned('Rockingchair_01', -6.85, F, 0.72, { ry: 2.36, targetH: 1.05, darken: 0.85 });
+  b.box(0.55, 1.5, 1.7, repeatMat(m.stone, 1.2, 1), -7.65, F + 0.75, -4.95, { collide: true, blocksSight: true, shadow: true }); // 壁炉（西墙北段）
+  b.box(0.2, 0.8, 0.95, m.iron, -7.35, F + 0.45, -4.95);
   b.box(1.5, 0.95, 0.85, m.stone, -5.2, F + 0.48, -4.9, { collide: true, shadow: true }); // 驱魔石雕祭坛
   b.box(0.42, 0.85, 0.42, m.stone, -5.2, F + 1.35, -4.9, { shadow: true }); // 石雕
   b.candle(-5.85, F + 1.1, -4.9, false); b.candle(-4.55, F + 1.1, -4.9, false);
-  b.box(1.5, 0.42, 0.75, m.darkWood, -5.2, F + 0.21, -2.9, { collide: true }); // 茶几
   addWindow(1, -5.2, F, -6.1, false); // 客厅窗 id1
-  lamp(-4.8, F + 2.55, -2.2, true); // 闪烁吊灯
+  beam(-4.9, F, -4.6, 6.25, true); beam(-4.9, F, -2.55, 6.25, true); beam(-4.9, F, -0.5, 6.25, true);
+  lamp(-4.85, F + 2.5, -2.55, true); // 闪烁吊灯（茶几上方）
   skirting(-4.9, F, -6.05, 6, true); skirting(-7.8, F, -2.3, 7.5, false);
   // 左翼书房/监控室 4.5×4.6
   wall('z', -3.5, 1.65, 6.25, F, [gap(4)]);
@@ -242,8 +338,11 @@ export function buildHouse(b: Builder): CastleData {
   b.box(1.6, 2.0, 0.5, m.books, 7.65, F + 1.0, -5.2, { collide: true, blocksSight: true, ry: Math.PI / 2 });
   lamp(5.7, F + 2.55, -2.6, true);
   b.box(1.0, 1.95, 0.85, m.iron, 7.4, F + 0.98, 1.95, { collide: true, blocksSight: true, shadow: true }); // 冰箱
-  b.box(1.8, 0.92, 0.85, m.iron, 5.55, F + 0.46, 4.45, { collide: true, shadow: true }); // 灶台橱柜(东侧留B1梯出口道)
-  b.box(0.7, 0.06, 0.6, m.iron, 5.5, F + 0.95, 4.45);
+  b.replaceable(b.box(1.8, 0.92, 0.85, m.iron, 6.35, F + 0.46, 4.45, { collide: true, shadow: true })); // 灶台(程序版,东侧留B1梯出口道)
+  b.scanned('electric_stove', 6.35, F, 4.45, { ry: Math.PI, targetH: 0.9, darken: 0.88 });
+  b.box(1.1, 0.9, 0.8, m.darkWood, 5.0, F + 0.45, 4.45, { collide: true, shadow: true }); // 灶旁橱柜
+  b.replaceable(b.box(0.5, 1.9, 1.5, m.darkWood, 7.68, F + 0.95, -3.3, { collide: true, blocksSight: true, shadow: true })); // 餐厅边柜(程序版)
+  b.scanned('vintage_cabinet_01', 7.62, F, -3.3, { ry: -Math.PI / 2, targetH: 1.9, darken: 0.85 });
   b.box(1.9, 1.85, 0.5, m.darkWood, 4.35, F + 0.93, 3.6, { collide: true, blocksSight: true, shadow: true, ry: Math.PI / 2 }); // 杂物货架
   b.box(1.15, 0.78, 0.65, m.darkWood, 6.2, F + 0.39, 3.35, { collide: true, shadow: true }); // 蜡烛符咒盒台
   for (const cx of [5.9, 6.2, 6.5]) b.candle(cx, F + 0.92, 3.35, false);
@@ -276,7 +375,9 @@ export function buildHouse(b: Builder): CastleData {
   addDoor(2, -5.5, -1.75, 0, 1, '女儿卧室');
   addDoor(2, -3.2, -4, 1, 0, '女儿卧室侧门');
   addBed(-6, F * 2, -4.55, new THREE.Vector3(1, 0, 0)); // 附身床（床底躲藏）
-  b.box(0.62, 0.62, 0.45, m.darkWood, -7.45, F * 2 + 0.31, -5.75, { collide: true, shadow: true }); // 监护床头柜
+  beam(-5.6, F * 2 - 0.2, -5.2, 4.8, true); beam(-5.6, F * 2 - 0.2, -3.2, 4.8, true); // 女儿房木梁(净高2.8)
+  b.replaceable(b.box(0.62, 0.62, 0.45, m.darkWood, -7.45, F * 2 + 0.31, -5.75, { collide: true, shadow: true })); // 监护床头柜(程序版)
+  b.scanned('ClassicNightstand_01', -7.45, F * 2, -5.75, { ry: Math.PI / 2, targetH: 0.62, darken: 0.88 });
   b.box(0.3, 0.07, 0.22, m.paper, -7.45, F * 2 + 0.66, -5.75); // 圣经
   b.box(0.05, 0.34, 0.05, m.brass, -7.2, F * 2 + 0.82, -5.9); // 十字架
   b.box(0.2, 0.05, 0.05, m.brass, -7.2, F * 2 + 0.9, -5.9);
@@ -296,8 +397,9 @@ export function buildHouse(b: Builder): CastleData {
   addDoor(2, -5.5, 0.05, 0, 1, '主卧');
   addDoor(2, 0, 0.05, 0, 1, '儿童房');
   addDoor(2, 5.5, 0.05, 0, 1, '浴室');
-  b.box(0.72, 0.95, 0.85, m.darkWood, -1.6, F * 2 + 0.48, -5.4, { collide: true, shadow: true }); // 摇椅
-  b.box(0.72, 0.08, 1.05, m.darkWood, -1.6, F * 2 + 0.06, -5.4);
+  b.replaceable(b.box(0.72, 0.95, 0.85, m.darkWood, -1.6, F * 2 + 0.48, -5.4, { collide: true, shadow: true })); // 摇椅(程序版)
+  b.replaceable(b.box(0.72, 0.08, 1.05, m.darkWood, -1.6, F * 2 + 0.06, -5.4));
+  b.scanned('Rockingchair_01', -1.6, F * 2, -5.4, { ry: 0.5, targetH: 1.05, darken: 0.85 });
   b.box(0.22, 0.16, 0.22, m.iron, 7.6, F * 2 + 2.35, -5.9); // CCTV摄像头
   lamp(5.5, F * 2 + 2.3, -4, true);
   lamp(-4, F * 2 + 2.15, -0.85); lamp(4, F * 2 + 2.15, -0.85); // 走廊壁灯
@@ -310,8 +412,10 @@ export function buildHouse(b: Builder): CastleData {
   wardrobes.push(b.wardrobe(-7.35, F * 2, 1.6, new THREE.Vector3(1, 0, 0), wid++));
   b.box(1.35, 0.78, 0.5, m.darkWood, -4.6, F * 2 + 0.39, 5.9, { collide: true, shadow: true }); // 梳妆台
   b.box(0.95, 1.15, 0.06, mirrorMat, -4.6, F * 2 + 1.45, 6.08, { shadow: true }); // 镜面反射
-  b.box(0.55, 2.3, 0.4, m.darkWood, -7.55, F * 2 + 1.15, 5.8, { collide: true, blocksSight: true, shadow: true }); // 落地钟
-  b.box(0.4, 0.4, 0.05, mirrorMat, -7.55, F * 2 + 1.95, 5.58);
+  b.replaceable(b.box(0.55, 2.1, 0.42, m.darkWood, -7.55, F * 2 + 1.05, 5.8, { collide: true, blocksSight: true, shadow: true })); // 落地钟(程序版)
+  b.scanned('vintage_grandfather_clock_01', -7.55, F * 2, 5.8, { ry: 0, targetH: 2.1, darken: 0.85 });
+  b.replaceable(b.box(0.6, 0.62, 0.45, m.darkWood, -7.45, F * 2 + 0.31, 3.55, { collide: true, shadow: true })); // 主卧床头柜(程序版)
+  b.scanned('ClassicNightstand_01', -7.45, F * 2, 3.55, { ry: Math.PI / 2, targetH: 0.62, darken: 0.88 });
   lamp(-4.6, F * 2 + 0.95, 5.75);
   // 儿童房（床+储物）
   addBed(0.8, F * 2, 4.9, new THREE.Vector3(-1, 0, 0));

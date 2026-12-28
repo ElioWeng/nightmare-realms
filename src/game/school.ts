@@ -310,7 +310,8 @@ export function buildSchool(b: Builder): CastleData {
       const puddleMat = new THREE.MeshStandardMaterial({
         color: 0x2c3844, roughness: 0.08, metalness: 0.55, transparent: true, opacity: 0.82,
       });
-      for (const [px, pz, pr] of [[-9, 8, 2.6], [8.5, 10, 2.1], [-5, -3, 1.7], [12, 1, 1.5], [3, 12.5, 1.8]] as const) {
+      // 出生点 (-2.6,7.6) 朝北第一眼：前景中轴与拱廊前各一洼，承接立面/窗光反光
+      for (const [px, pz, pr] of [[-9, 8, 2.6], [8.5, 10, 2.1], [-5, -3, 1.7], [12, 1, 1.5], [3, 12.5, 1.8], [-2.1, 0.4, 2.5], [4.6, -4.6, 1.9]] as const) {
         const puddle = new THREE.Mesh(new THREE.CircleGeometry(pr, 20), puddleMat);
         puddle.rotation.x = -Math.PI / 2;
         puddle.position.set(px, 0.03, pz);
@@ -707,6 +708,11 @@ export function buildSchool(b: Builder): CastleData {
   const keySpots: KeySpot[] = [];
   const notes: NoteItem[] = [];
   let wid = 0;
+  // 写实轮（扫描件，Poly Haven CC0）：原生尺寸实测——课桌 0.71×0.88×0.55、
+  // 椅 0.57×1.01×0.68、办公桌 2.0×0.79×0.95、货架 10.97×21.4×5.02（等比缩到
+  // 2.05m 高时宽 1.05）、墙钟 Ø0.32、灭火器 0.28×0.66×0.37、纸箱
+  // 0.39×0.34×0.52、垃圾桶 Ø0.61×0.98。targetH 按真实家具高归一，
+  // 全部落在原程序道具碰撞范围内；倒伏件扫描层无法倾斜，保留程序模型。
   const desk = (x: number, y: number, z: number, ry: number, toppled = false) => {
     const g = new THREE.Group();
     g.position.set(x, y, z); g.rotation.y = ry;
@@ -715,6 +721,10 @@ export function buildSchool(b: Builder): CastleData {
     top.position.y = 0.74; top.castShadow = true; g.add(top);
     const body = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.62, 0.4), m.darkWood);
     body.position.y = 0.4; g.add(body);
+    if (!toppled) {
+      b.replaceable(g);
+      b.scanned('SchoolDesk_01', x, y, z, { ry, targetH: 0.75, darken: 0.8 });
+    }
     b.group.add(g);
     if (!toppled) {
       const hw = Math.abs(Math.cos(ry)) * 0.34 + Math.abs(Math.sin(ry)) * 0.24;
@@ -736,7 +746,31 @@ export function buildSchool(b: Builder): CastleData {
     back.position.set(0, 0.72, -0.2); g.add(back);
     const legs = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.44, 0.38), darkMat);
     legs.position.y = 0.22; legs.scale.set(0.9, 1, 0.9); g.add(legs);
+    if (!toppled) {
+      b.replaceable(g);
+      // 椅高 0.82（靠背顶），缩放后宽 0.46、深 0.55，塞在课桌南侧不越碰撞
+      b.scanned('SchoolChair_01', x, y, z, { ry, targetH: 0.82, darken: 0.78 });
+    }
     b.group.add(g);
+  };
+  /** 扫描小件快捷登记（无程序对应物，纯增密度；只贴墙/墙角，不挡动线） */
+  const scanProp = (model: string, x: number, y: number, z: number,
+    ry: number, targetH: number, darken = 0.8) =>
+    b.scanned(model, x, y, z, { ry, targetH, darken });
+  const wallClock = (x: number, y: number, z: number, ry: number) =>
+    b.scanned('wall_clock', x, y, z, { ry, targetH: 0.36, darken: 0.85, centerY: true });
+  /** 纸箱堆：1-2 只叠放微转（17k 面/只，只在储藏/墙角稀疏放） */
+  const boxStack = (x: number, y: number, z: number, ry: number, two = true) => {
+    scanProp('cardboard_box_01', x, y, z, ry, 0.42, 0.82);
+    if (two) scanProp('cardboard_box_01', x + 0.05, y + 0.42, z - 0.03, ry + 0.5, 0.38, 0.78);
+  };
+  /** 金属办公桌（教师/办公室）：自带碰撞+可站顶面，程序底座 replaceable */
+  const officeDesk = (x: number, y: number, z: number, ry: number) => {
+    const base = b.box(1.95, 0.74, 0.92, darkMat, x, y + 0.37, z,
+      { collide: true, shadow: true, ry });
+    b.replaceable(base);
+    b.registerStandable(x, z, 0.97, 0.46, ry, y + 0.76);
+    b.scanned('metal_office_desk', x, y, z, { ry, targetH: 0.76, darken: 0.8 });
   };
   const blackboard = (x: number, y: number, z: number, ry: number, w = 4.2) => {
     const g = new THREE.Group();
@@ -781,6 +815,13 @@ export function buildSchool(b: Builder): CastleData {
         item.position.set(-0.78 + i * 0.31, 0.42 + r * 0.5, 0.24);
         g.add(item);
       }
+    }
+    b.replaceable(g);
+    // 钢架货架等比缩到 2.05m 高时宽仅 1.05m，两只并排正好填满原 1.9m 碰撞宽
+    for (const off of [-0.5, 0.5]) {
+      b.scanned('steel_frame_shelves_01',
+        x + Math.cos(ry) * off, y, z - Math.sin(ry) * off,
+        { ry, targetH: 2.05, darken: 0.76 });
     }
     b.group.add(g);
     const hw = Math.abs(Math.cos(ry)) * 0.95 + Math.abs(Math.sin(ry)) * 0.21;
@@ -839,30 +880,69 @@ export function buildSchool(b: Builder): CastleData {
     b.stainDecal(cx, y + 0.02, cz, Math.min(w, d) * 0.7);
     b.cobweb(r.x0 + 0.7, y + 3.3, r.z0 + 0.7, 0.9);
     ceilingFan(cx, y + 3.6, cz, seed === 3 ? 0.14 : 0.02);
-    const desksGrid = (cols: number, rows: number, ry: number, toppleEvery = 0) => {
+    // 课桌椅成排：确定性微错位/椅子拉出量不一/个别歪斜（参考现实教室照片：
+    // 密排+轻微不齐），门前 1.9m 净空与原碰撞不变。frontGap=讲台前留白。
+    const desksGrid = (cols: number, rows: number, ry: number, toppleEvery = 0,
+      frontGap = 0, jitter = true) => {
+      const hsh = (i: number, j: number, k: number) => {
+        const v = Math.sin(i * 127.1 + j * 311.7 + seed * 74.7 + k * 19.3) * 43758.5453;
+        return v - Math.floor(v);
+      };
       for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) {
-        const px = r.x0 + (w * (i + 0.5)) / cols;
-        const pz = r.z0 + (d * (j + 0.5)) / rows;
+        const px = frontGap > 0
+          ? r.x0 + 0.95 + ((w - 1.9) * (i + 0.5)) / cols
+          : r.x0 + (w * (i + 0.5)) / cols;
+        const pz = frontGap > 0
+          ? r.z0 + frontGap + ((d - frontGap - 0.85) * (j + 0.5)) / rows
+          : r.z0 + (d * (j + 0.5)) / rows;
         if (Math.hypot(px - r.door.x, pz - r.door.z) < 1.9) continue;
         const top = toppleEvery > 0 && (i * rows + j + seed) % toppleEvery === 4;
-        desk(px, y, pz, ry, top);
-        if (!top) chair(px, y, pz + (ry === 0 ? 0.55 : 0), ry, (i + j + seed) % 9 === 5);
+        const jx = jitter ? (hsh(i, j, 1) - 0.5) * 0.1 : 0;
+        const jz = jitter ? (hsh(i, j, 2) - 0.5) * 0.08 : 0;
+        const dry = jitter ? (hsh(i, j, 3) - 0.5) * 0.07 + (hsh(i, j, 4) > 0.93 ? 0.3 : 0) : 0;
+        desk(px + jx, y, pz + jz, ry + dry, top);
+        if (!top) {
+          const pull = jitter ? 0.5 + hsh(i, j, 5) * 0.18 : 0.55;
+          const cry = jitter
+            ? (hsh(i, j, 6) - 0.5) * 0.32 + (hsh(i, j, 7) > 0.94 ? 0.8 : 0) : 0;
+          chair(px + jx + (jitter ? (hsh(i, j, 8) - 0.5) * 0.14 : 0), y,
+            pz + jz + (ry === 0 ? pull : 0), ry + cry, (i + j + seed) % 9 === 5);
+        }
       }
     };
     switch (r.type) {
       case 'classroom': case 'oldclass': {
         blackboard(cx, y, r.z0 + 0.25, 0, Math.min(5, w - 3));
-        desksGrid(north ? 5 : 3, 4, 0, r.type === 'oldclass' ? 3 : 7);
+        wallClock(cx, y + 2.92, r.z0 + 0.24, 0); // 黑板上方墙钟
+        // 北教室 12×7.5m：7 列×4 排（列距 1.46/排距 1.5）；翼教室 7×10m：4×5
+        desksGrid(north ? 7 : 4, north ? 4 : 5, 0,
+          r.type === 'oldclass' ? 3 : 7, 2.15);
         hideCurtain(cx, y, r.z0 + 1.5, new THREE.Vector3(0, 0, 1), '讲台');
         break;
       }
       case 'office': case 'principal': case 'counsel': {
-        desksGrid(3, 2, 0);
+        // 教师办公桌（金属扫描件）+ 椅 + 货架 + 纸箱 + 墙钟，替代课桌阵列
         shelf(r.x0 + 1.2, y, r.z0 + 0.45, 0);
+        if (north) wallClock(cx, y + 2.85, r.z0 + 0.24, 0);
+        else wallClock(r.x1 - 0.24, y + 2.85, cz, -Math.PI / 2);
         if (r.type === 'principal') {
-          b.box(2.4, 0.75, 1.1, m.darkWood, cx, y + 0.37, cz - 1.5, { collide: true, shadow: true });
-          b.registerStandable(cx, cz - 1.5, 1.2, 0.55, 0, y + 0.75);
-          chair(cx, y, cz - 2.3, 0);
+          officeDesk(cx, y, cz - 1.4, 0);
+          chair(cx - 0.4, y, cz - 2.25, Math.PI); // 校长椅在桌北侧面朝南
+          chair(cx - 0.7, y, cz - 0.35, 0.15); // 访客椅
+          chair(cx + 0.7, y, cz - 0.3, -0.2);
+          boxStack(r.x1 - 0.85, y, cz + 1.9, 0.3);
+          boxStack(r.x0 + 2.9, y, r.z1 - 0.75, -0.2, false);
+        } else {
+          // 北办公室两张并排；翼办公室（108，门在西墙）单张靠东避开门扇
+          const spots: [number, number][] = r.type === 'counsel' || !north
+            ? [[cx + (north ? 0 : 0.7), cz - 1.4]]
+            : [[cx - 2.3, cz - 1.1], [cx + 2.3, cz - 1.1]];
+          spots.forEach(([px, pz], i) => {
+            officeDesk(px, y, pz, (i ? -1 : 1) * 0.04);
+            chair(px + 0.2, y, pz - 0.85, Math.PI + (i ? 0.18 : -0.12));
+            chair(px - 0.55, y, pz + 0.95, 0.1); // 对面学生椅
+          });
+          boxStack(r.x1 - 0.85, y, r.z1 - 0.8, 0.4);
         }
         break;
       }
@@ -873,6 +953,9 @@ export function buildSchool(b: Builder): CastleData {
           shelf(r.x0 + 1.6 + i * (w - 3.2) / 2, y, r.z1 - 0.5, Math.PI, jars);
         }
         b.crate(cx - 1, y, cz, 0.85, 0.4); b.crate(cx + 0.2, y, cz + 0.6, 0.85, 1.1);
+        boxStack(cx + 1.45, y, cz + 0.15, 0.35);
+        boxStack(cx - 2.05, y, cz - 0.7, -0.25, false);
+        if (north) wallClock(cx, y + 2.85, r.z0 + 0.24, 0);
         if (r.type === 'gym') for (let i = 0; i < 4; i++) {
           const ball = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 8),
             new THREE.MeshStandardMaterial({ color: 0x7a4a2e, roughness: 0.9 }));
@@ -896,10 +979,11 @@ export function buildSchool(b: Builder): CastleData {
           }
         }
         blackboard(cx, y, r.z0 + 0.25, 0, Math.min(5, w - 3));
+        wallClock(cx, y + 2.92, r.z0 + 0.24, 0);
         break;
       }
       case 'computer': {
-        desksGrid(4, 3, 0);
+        desksGrid(4, 3, 0, 0, 0, false); // 显示器按原网格对齐，不抖动
         for (let i = 0; i < 4; i++) for (let j = 0; j < 3; j++) {
           const px = r.x0 + (w * (i + 0.5)) / 4, pz = r.z0 + (d * (j + 0.5)) / 3;
           if (Math.hypot(px - r.door.x, pz - r.door.z) < 1.9) continue;
@@ -946,7 +1030,10 @@ export function buildSchool(b: Builder): CastleData {
           screen.position.set(px, y + 1.35, r.z0 + 0.87);
           b.group.add(screen);
         }
-        desksGrid(2, 1, 0);
+        officeDesk(cx, y, cz + 1.2, 0); // 操作台面朝机柜
+        chair(cx + 0.3, y, cz + 2.1, -0.15);
+        boxStack(r.x0 + 0.85, y, r.z1 - 0.8, 0.3, false);
+        wallClock(cx, y + 2.9, r.z0 + 0.24, 0);
         break;
       }
       case 'canteen': {
@@ -990,6 +1077,20 @@ export function buildSchool(b: Builder): CastleData {
       }
       default: desksGrid(3, 3, 0);
     }
+    // 房内真实密度：垃圾桶贴前角（办公室贴后角避货架）、关键房/实验室/
+    // 配电广播房灭火器贴前东角——都在家具净空内，不挡门与通关动线。
+    const inhabited = ['classroom', 'oldclass', 'lab', 'computer', 'medical',
+      'canteen', 'meeting', 'music', 'broadcast', 'office', 'principal', 'counsel'];
+    if (inhabited.includes(r.type)) {
+      const officeLike = r.type === 'office' || r.type === 'principal' || r.type === 'counsel';
+      scanProp('metal_trash_can', r.x0 + 0.55, y,
+        officeLike ? r.z1 - 0.6 : r.z0 + 0.65, seed * 0.7, 0.62, 0.8);
+    }
+    if (KEY_ROOMS.includes(r.code)
+      || ['lab', 'monitor', 'electric', 'broadcast', 'specimen'].includes(r.type)) {
+      scanProp('korean_fire_extinguisher_01', r.x1 - 0.55, y, r.z0 + 0.6,
+        Math.PI + seed * 0.15, 0.55, 0.85);
+    }
     // 钥匙房：3 张候选小桌（房内位置每局随机抽一处）
     if (KEY_ROOMS.includes(r.code)) {
       const spots: [number, number][] = [
@@ -1006,6 +1107,30 @@ export function buildSchool(b: Builder): CastleData {
     }
   };
   for (const r of ROOMS) furnish(r);
+
+  // ---------- 走廊扫描小件（五层同规，贴墙不挡路） ----------
+  // 北走廊：灭火器在两间教室门之间的墙面（门 x=±12.5/±20.5，取 ±16.5），
+  // 垃圾桶贴北墙偏中央楼梯门侧、公告栏下；墙钟挂中央楼梯门上方。
+  // 翼走廊：灭火器贴教室墙（门 z=-3/5.5 之间 z=1.2），垃圾桶贴护栏南端。
+  for (let f = 0; f < FLOORS; f++) {
+    const y = f * F;
+    for (const sx of [-1, 1]) {
+      scanProp('korean_fire_extinguisher_01', sx * 16.5, y, -11.08, 0, 0.55, 0.85);
+      scanProp('metal_trash_can', sx * 9.2, y, -11.02, sx * 0.6, 0.62, 0.8);
+      scanProp('korean_fire_extinguisher_01', sx * 22.62, y, 1.2,
+        sx < 0 ? Math.PI / 2 : -Math.PI / 2, 0.55, 0.85);
+      scanProp('metal_trash_can', sx * 20.55, y, 12.7, sx * 1.1, 0.62, 0.8);
+    }
+    wallClock(0, y + 2.95, -11.26, 0);
+    if (f % 2 === 0) boxStack(-25.25, y, -10.95, 0.25, false); // 北走廊端头墙角纸箱
+    else boxStack(25.25, y, -10.95, -0.3, false);
+  }
+  // 出生第一眼前景尺度参照（中庭北拱廊前，不挡中央台阶/楼梯门动线）：
+  // 灭火器靠中央拱墩、垃圾桶与纸箱堆分列两侧，湿地面反光已有水洼承接。
+  scanProp('korean_fire_extinguisher_01', 2.25, 0, -7.5, 0.2, 0.55, 0.85);
+  scanProp('metal_trash_can', -5.7, 0, -7.15, 0.7, 0.62, 0.8);
+  boxStack(6.1, 0, -7.05, 0.35);
+  boxStack(-11.8, 0, -7.1, -0.2, false);
 
   // ---------- 发光门牌 101-508 ----------
   const signTexture = (code: string, name: string) => {

@@ -4,6 +4,7 @@ import {
   buildMap, groundHeightAt, hasLineOfSight, syncRoomDoorCollider, DOOR_OPEN_ANGLE,
   type CastleData, type GhostSpawnCandidate, type KeySpot, type MapRoom, type Wardrobe, castleFloorH } from './castle';
 import { clearRepeatMatCache } from './textures';
+import { applyRealismPass } from './realism';
 import { clearHospitalSignCache } from './hospital';
 import { buildMonster, loadExternalModels, type MonsterRig } from './monster';
 import { HorrorAudio } from './audio';
@@ -431,7 +432,7 @@ export class Game {
   private winFromYaw = 0;
   private jumpscareT = 0; // 突脸已持续秒数（1.3 秒后切 Game Over）
   private jumpscareGhost: Ghost | null = null;
-  static readonly BASE_EXPOSURE = 1.08; // 平时曝光（原 1.22，调暗一档）
+  static readonly BASE_EXPOSURE = 1.17; // 写实轮:曝光抬回,靠光池/雾深做层次不靠死黑 // 平时曝光（原 1.22，调暗一档）
   private menuTime = 0;
 
   // 联机
@@ -499,18 +500,22 @@ export class Game {
       const c = document.createElement('canvas'); c.width = 64; c.height = 32;
       const g = c.getContext('2d')!;
       const grad = g.createLinearGradient(0, 0, 0, 32);
-      grad.addColorStop(0, '#5a6a72'); grad.addColorStop(0.45, '#232a2c');
-      grad.addColorStop(0.62, '#101312'); grad.addColorStop(1, '#050606');
+      grad.addColorStop(0, '#7d8b91'); grad.addColorStop(0.42, '#394144');
+      grad.addColorStop(0.62, '#1a1d1c'); grad.addColorStop(1, '#0a0b0a');
       g.fillStyle = grad; g.fillRect(0, 0, 64, 32);
       g.fillStyle = 'rgba(255,240,210,0.85)'; g.fillRect(8, 5, 7, 4); // 暖窗光斑
       g.fillStyle = 'rgba(190,220,255,0.7)'; g.fillRect(42, 4, 9, 3); // 冷窗光斑
+      g.fillStyle = 'rgba(255,214,160,0.55)'; g.fillRect(24, 7, 5, 3);
+      g.fillStyle = 'rgba(210,230,240,0.4)'; g.fillRect(55, 8, 4, 5);
+      g.fillStyle = 'rgba(120,110,90,0.35)'; g.fillRect(0, 19, 64, 3); // 地面反弹带
       const env = new THREE.CanvasTexture(c);
       env.mapping = THREE.EquirectangularReflectionMapping;
       env.colorSpace = THREE.SRGBColorSpace;
       this.scene.environment = env;
-      this.scene.environmentIntensity = 0.26;
+      this.scene.environmentIntensity = 0.4;
     }
     this.castle = buildMap(initialMap);
+    applyRealismPass(this.castle, initialMap);
     this.applyAnisotropy();
     this.scene.add(this.castle.group);
     this.setupCulling();
@@ -546,7 +551,7 @@ export class Game {
 
     // 手电筒：唯一实时阴影光源。物理衰减 decay=2（平方反比）、penumbra 0.85 边缘柔化；
     // Ma 要求亮一档：强度 100->135、距离 34->40、锥角略放宽防中心过曝（ACES 校准贴墙不白）
-    this.flashlight = new THREE.SpotLight(this.theme.flashColor, 135, 40, 0.57, 0.85, 2.0);
+    this.flashlight = new THREE.SpotLight(this.theme.flashColor, 102, 42, 0.63, 1.0, 1.85);
     this.flashlight.castShadow = true;
     this.flashlight.shadow.mapSize.set(1024, 1024);
     this.flashlight.shadow.camera.near = 0.15;
@@ -774,7 +779,7 @@ export class Game {
               float depth = linDepth(vUv);
               float focus = max(linDepth(vec2(0.5)), 3.0);
               float coc = clamp(abs(depth - focus) / max(focus, 1.0), 0.0, 1.0);
-              coc = smoothstep(0.35, 1.0, coc) * 2.2; // 克制景深,过强像糊屏
+              coc = smoothstep(0.45, 1.0, coc) * 1.15; // 景深克制,别糊边缘 // 克制景深,过强像糊屏
               // 运动模糊近似：沿镜头转动方向拖尾采样
               vec2 vel = clamp(uVel, vec2(-0.03), vec2(0.03));
               vec3 acc = color; float wsum = 1.0;
@@ -795,26 +800,26 @@ export class Game {
                 occ += smoothstep(0.06, 0.9, depth - nd)
                      * (1.0 - smoothstep(0.9, 2.6, depth - nd));
               }
-              color *= 1.0 - clamp(occ / 8.0, 0.0, 1.0) * 0.5;
+              color *= 1.0 - clamp(occ / 8.0, 0.0, 1.0) * 0.36;
               // 湿地面反射近似（非真 SSR）：画面下半取上方高亮纵向拉丝映在地面
               if (vUv.y < 0.52 && depth < 26.0) {
                 vec2 ruv = vec2(vUv.x + sin(vUv.y * 90.0) * uTexel.x * 2.0,
                                 vUv.y + (0.52 - vUv.y) * 0.85);
-                color += bright(ruv) * 0.10 * smoothstep(0.52, 0.18, vUv.y);
+                color += bright(ruv) * 0.055 * smoothstep(0.52, 0.18, vUv.y);
               }
             }
             // ACES Filmic（与 three 内置同曲线）+ 曝光校准
             color *= uExposure;
             if (uGrade > 0.05) {
               // 轻泛光：8 向采样高亮区（单 pass 近似 Bloom，低档后处理关=自动关）
-              vec3 glow = bright(vUv) * 0.1; // Ma白点:泛光收敛防地面高光成团
+              vec3 glow = bright(vUv) * 0.055; // Ma白点:泛光收敛防地面高光成团
               for (int i = 0; i < 8; i++) {
                 float a = float(i) * 0.785398;
                 vec2 dir = vec2(cos(a), sin(a));
-                glow += bright(vUv + dir * uTexel * 3.0) * 0.04;
-                glow += bright(vUv + dir * uTexel * 7.0) * 0.02;
+                glow += bright(vUv + dir * uTexel * 3.0) * 0.022;
+                glow += bright(vUv + dir * uTexel * 7.0) * 0.011;
               }
-              color += glow * (1.0 + uMax * 0.9);
+              color += glow * (1.0 + uMax * 0.45);
             }
             // 横向眩光(变形镜头近似):高亮区水平拉丝
             if (uGrade > 0.05) {
@@ -823,16 +828,16 @@ export class Game {
                 float o = float(i) * uTexel.x * 6.0;
                 streak += bright(vUv + vec2(o, 0.0)) + bright(vUv - vec2(o, 0.0));
               }
-              color += streak * 0.028 * vec3(0.75, 0.88, 1.05);
+              color += streak * 0.014 * vec3(0.75, 0.88, 1.05);
             }
             color = clamp((color * (2.51 * color + 0.03))
               / (color * (2.43 * color + 0.59) + 0.14), 0.0, 1.0);
             {
               // 电影调色（强度 uGrade）：阴影偏青、高光偏暖、降饱和、轻对比 S 曲线
               float lum0 = dot(color, vec3(0.2126, 0.7152, 0.0722));
-              color = mix(vec3(lum0), color, 1.0 - (0.14 + uMax * 0.13) * uGrade); // 最高档再去饱和去塑料感
-              color += (1.0 - smoothstep(0.0, 0.55, lum0)) * vec3(-0.006, 0.011, 0.016) * uGrade;
-              color += smoothstep(0.45, 1.0, lum0) * vec3(0.032, 0.008, -0.024) * uGrade;
+              color = mix(vec3(lum0), color, 1.0 - (0.07 + uMax * 0.05) * uGrade); // 去饱和克制,保留材质本色 // 最高档再去饱和去塑料感
+              color += (1.0 - smoothstep(0.0, 0.55, lum0)) * vec3(-0.003, 0.005, 0.008) * uGrade; // 阴影青减半
+              color += smoothstep(0.45, 1.0, lum0) * vec3(0.018, 0.005, -0.013) * uGrade;
               color = mix(color, color * color * (3.0 - 2.0 * color), 0.16 * uGrade);
               color = color * (0.965 - uMax * 0.02) + vec3(0.008, 0.012, 0.016) * (1.0 - uMax * 0.45); // 黑电平不死黑,最高档更沉
               color = clamp(color, 0.0, 1.0);
@@ -899,7 +904,7 @@ export class Game {
     }
     // 最高档：环境反射+Baked AO 强度拉满（真实反射/接触感）；其余档回落
     const maxOn = this.qualityMode === 'max' && stage === 0;
-    this.scene.environmentIntensity = maxOn ? 0.42 : 0.26;
+    this.scene.environmentIntensity = maxOn ? 0.58 : 0.4; // IBL 近似:最高档环境反射拉满不过曝
     if (this.volCone) this.volCone.visible = stage <= 1 && this.phase === 'playing';
     if (this.castle) {
       this.castle.group.traverse((o) => {
@@ -907,7 +912,7 @@ export class Game {
         const mats = Array.isArray(mat) ? mat : mat ? [mat] : [];
         for (const m of mats) {
           if ('aoMapIntensity' in m) m.aoMapIntensity = maxOn ? 1.35 : 1.0;
-          if ('envMapIntensity' in m) m.envMapIntensity = maxOn ? 1.25 : 1.0;
+          if ('envMapIntensity' in m && m.metalness > 0.4) m.envMapIntensity = maxOn ? 1.35 : 1.15;
         }
       });
     }
@@ -922,8 +927,8 @@ export class Game {
         : this.mapId === 'school' ? 1 : this.mapId === 'hospital' ? 0.8 : 0.6;
       const maxOn = this.qualityMode === 'max' && this.qualityStage === 0;
       this.postMat.uniforms.uMax.value = maxOn ? 1 : 0;
-      this.postMat.uniforms.uGrain.value = maxOn ? 0.012 : 0.007;
-      this.postMat.uniforms.uVignette.value = maxOn ? 0.44 : 0.34;
+      this.postMat.uniforms.uGrain.value = maxOn ? 0.008 : 0.005;
+      this.postMat.uniforms.uVignette.value = maxOn ? 0.35 : 0.28;
       const dyaw = this.camera.rotation.y - this.prevCamYaw;
       const dpitch = this.camera.rotation.x - this.prevCamPitch;
       this.prevCamYaw = this.camera.rotation.y;
@@ -1049,6 +1054,7 @@ export class Game {
     // 重建新地图并复位剔除/画像/世界状态
     this.mapId = mapId;
     this.castle = buildMap(mapId);
+    applyRealismPass(this.castle, mapId);
     this.applyAnisotropy();
     this.scene.add(this.castle.group);
     this.cullables = [];
@@ -1076,7 +1082,7 @@ export class Game {
     this.hemi.intensity = th.hemiIntensity;
     this.flashlight.color.setHex(th.flashColor);
     this.moon.color.setHex(this.mapId === 'castle' ? 0x54687e : 0x66788c); // 古堡月光更冷
-    this.moon.intensity = this.mapId === 'castle' ? 0.16 : this.mapId === 'school' ? 1.15 : 0.08;
+    this.moon.intensity = this.mapId === 'castle' ? 0.3 : this.mapId === 'school' ? 1.25 : this.mapId === 'house' ? 0.22 : 0.14;
     this.moon.position.set(this.mapId === 'school' ? 10 : -6, 30, this.mapId === 'school' ? 42 : -20); // 学校月光从中庭南天照立面 // 医院月光压暗/学校午夜月光
     for (const pl of this.candleLights) pl.color.setHex(th.lampColor);
     this.audio.setTheme(this.mapId);
@@ -4110,12 +4116,12 @@ export class Game {
     // 新古堡出生在城堡外前庭（0,0,22.6），面朝北仰视城堡，过吊桥从半升铁栅下进正门大厅
     // 医院出生在 1F 正门大厅（0,0,11.5），面朝北向大厅/走廊，急诊大门在身后南墙
     if (this.mapId === 'house') this.player.set(spawnX * 0.4, 4, -4.35 + spawnDz * 0.4); // 旧宅玄关守夜,面朝屋内(南)
-    else this.player.set(spawnX, 0, this.mapId === 'castle' ? CASTLE_NEW.spawn.z + spawnDz
-      : this.mapId === 'school' ? 6.5 + spawnDz : 11.5 + spawnDz);
+    else this.player.set(spawnX + (this.mapId === 'school' ? -2.6 : 0), 0, this.mapId === 'castle' ? CASTLE_NEW.spawn.z + spawnDz
+      : this.mapId === 'school' ? 7.6 + spawnDz : 11.5 + spawnDz); // 学校出生错开升旗台,第一眼看中庭立面纵深
     // 出生楼层立刻对齐(学校/古堡/医院1F=0,旧宅玄关=1),HUD与小地图同源不先显2F
     this.stableFloor = clamp(Math.round(this.player.y / this.floorH), 0, this.floorCount - 1);
     this.currentFloorIdx = this.stableFloor;
-    this.yaw = 0; // yaw0面朝南(+z屋内),旧宅玄关出生不对锁死大门
+    this.yaw = this.mapId === 'school' ? -0.16 : this.mapId === 'house' ? 1.9 : 0; // 旧宅出生面朝屋内(南),第一眼看客厅纵深不对墙 // 学校微斜构图;其余面朝北进门
     this.pitch = 0;
     this.keysCollected = 0;
     this.puzzle = emptyPuzzle();
@@ -6217,7 +6223,7 @@ export class Game {
       );
       this.flashlight.position.copy(this.camera.position);
       this.flashTarget.position.copy(this.camera.position).addScaledVector(fwd2, 11);
-      this.flashlight.intensity = 115; // 观战手电常亮（decay=2 校准）
+      this.flashlight.intensity = 92; // 观战手电常亮（decay=2 校准）
       return;
     }
     const bobAmp = 1 - this.crouchBlend * 0.55; // 蹲行晃动更小
@@ -6263,11 +6269,11 @@ export class Game {
       .addScaledVector(right, swayX * 6);
     this.flashTarget.position.y += swayY * 5 - 0.35;
     const useCandle = this.mapId === 'house' && this.candleMode && !this.hiddenIn;
-    this.flashlight.intensity = useCandle ? 0 : 135;
+    this.flashlight.intensity = useCandle ? 0 : 90;
     if (this.candleLight && this.candleRig) {
       const flick = 0.82 + Math.sin(t * 11.3) * 0.08 + Math.sin(t * 23.7 + 1.7) * 0.06
         + Math.sin(t * 5.1) * 0.04 - (moving ? 0.07 : 0);
-      this.candleLight.intensity = useCandle ? 15 * flick : 0;
+      this.candleLight.intensity = useCandle ? 10.5 * flick : 0; // 蜡烛贴墙不过曝
       this.candleLight.position.copy(this.camera.position)
         .addScaledVector(right, 0.38).addScaledVector(fwd, 0.48);
       this.candleLight.position.y -= 0.38 + swayY * 0.4;

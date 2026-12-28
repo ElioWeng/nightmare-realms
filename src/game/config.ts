@@ -108,12 +108,12 @@ export const MAPS: Record<MapId, MapTheme> = {
     noteName: '纸条',
     doorName: '正门',
     fogColor: 0x050706, // 几百年没人住：雾更冷更暗
-    fogDensity: 0.034, // 雾气加重（外前庭仰视塔楼仍可见；医院 0.038 不变）
+    fogDensity: 0.023, // 写实轮雾减薄:纵深靠光池不靠雾吞 // 雾气加重（外前庭仰视塔楼仍可见；医院 0.038 不变）
     hemiSky: 0x29363a, // 冷青天光
     hemiGround: 0x0a0906,
-    hemiIntensity: 0.34, // 环境光略压暗（纹理本身已加重做旧，不靠全黑；看路找钥匙不受影响）
-    lampColor: 0x9ab8c8, // 冷灰烛火残光（禁暖黄温馨）
-    lampIntensity: 4.2,
+    hemiIntensity: 0.3, // 环境光略压暗（纹理本身已加重做旧，不靠全黑；看路找钥匙不受影响）
+    lampColor: 0xe6b184, // 烛火本色暖(小面积,不温馨化)
+    lampIntensity: 6.5,
     flashColor: 0xdcecf5, // 手电冷白
     floors: 3,
   },
@@ -128,12 +128,12 @@ export const MAPS: Record<MapId, MapTheme> = {
     noteName: '病历记录',
     doorName: '急诊大门',
     fogColor: 0x060a08, // 医院再暗一点（Ma 14:48）：雾更黑更浓
-    fogDensity: 0.055, // 再暗一档（Ma 14:48 补充）：手电光圈外基本黑
+    fogDensity: 0.031, // 写实轮:走廊纵深看得见,手电外仍暗 // 再暗一档（Ma 14:48 补充）：手电光圈外基本黑
     hemiSky: 0x3d4f47,
     hemiGround: 0x10140f,
-    hemiIntensity: 0.19, // 环境光再降：手电成唯一主要光源（照到的路/卡反光看得清）
+    hemiIntensity: 0.24, // 环境光再降：手电成唯一主要光源（照到的路/卡反光看得清）
     lampColor: 0xcfe8d8,
-    lampIntensity: 2.9, // 日光灯再弱（decay=2；且约四成灯管坏死只剩微光，见 engine）
+    lampIntensity: 5.2, // 日光灯再弱（decay=2；且约四成灯管坏死只剩微光，见 engine）
     flashColor: 0xf2f7e8,
     floors: 3,
   },
@@ -147,11 +147,11 @@ export const MAPS: Record<MapId, MapTheme> = {
     hideName: '储物柜',
     noteName: '纸条',
     doorName: '操场中央铁门',
-    fogColor: 0x08131a, // 青黑雾（《十四樓》式：走廊尽头被青雾吞没）
-    fogDensity: 0.029, // 雾加重：走廊纵深去饱和融化；中庭仰视 5 层立面仍可见
-    hemiSky: 0x3d5a66, // 青绿冷天光（青橙调色阴影侧）
+    fogColor: 0x0a1116, // 青黑雾（《十四樓》式：走廊尽头被青雾吞没）
+    fogDensity: 0.019, // 写实轮:中庭立面/操场全景清晰 // 雾加重：走廊纵深去饱和融化；中庭仰视 5 层立面仍可见
+    hemiSky: 0x46565e, // 青绿冷天光（青橙调色阴影侧）
     hemiGround: 0x0d1214,
-    hemiIntensity: 0.3, // 写实第三轮:暗部压暗,靠光池/手电层次：靠走廊荧光灯光池+暖窗光+手电布光
+    hemiIntensity: 0.38, // 写实轮:中庭立面有层次不死黑;写实第三轮:暗部压暗,靠光池/手电层次：靠走廊荧光灯光池+暖窗光+手电布光
     lampColor: 0xd8ecff, // 走廊荧光灯冷白光池
     lampIntensity: 7.5, // decay=2：灯下形成一串衰减光池（原 3.4 太平）
     flashColor: 0xe4f0ff, // 手电冷白（学校）
@@ -168,10 +168,10 @@ export const MAPS: Record<MapId, MapTheme> = {
     noteName: '守夜须知',
     doorName: '前院铁门',
     fogColor: 0x060b10,
-    fogDensity: 0.045,
+    fogDensity: 0.028,
     hemiSky: 0x33454f,
     hemiGround: 0x0b0e10,
-    hemiIntensity: 0.13, // 无假补光：实用光+手电布光，明暗死角
+    hemiIntensity: 0.17, // 无假补光：实用光+手电布光，明暗死角
     lampColor: 0xcfe2ee,
     lampIntensity: 5.5,
     flashColor: 0xdcecf5,

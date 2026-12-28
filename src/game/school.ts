@@ -267,11 +267,11 @@ export function buildSchool(b: Builder): CastleData {
   slab(-30, 30, -19, 19, 0);
   {
     // 升旗台 + 旗杆（出生点旁）
-    const flagStone = repeatMat(m.stone, 1.4, 0.5); flagStone.color.setHex(0x5f6663);
+    const flagStone = repeatMat(m.stone, 1.4, 0.5); flagStone.color.setHex(0x363d3b); // 写实轮:出生第一眼不再是白方块
     b.box(4.4, 0.35, 3.2, flagStone, 0, 0.17, 3, { collide: true, shadow: true });
     b.box(3.4, 0.35, 2.4, flagStone, 0, 0.5, 3, { collide: true });
     b.registerStandable(0, 3, 1.7, 1.2, 0, 0.68);
-    b.box(1.1, 1.15, 1.1, flagStone, 0, 1.2, 3, { collide: true, shadow: true }); // 石基座
+    b.box(0.82, 0.92, 0.82, flagStone, 0, 1.08, 3, { collide: true, shadow: true }); // 石基座
     b.cyl(0.04, 0.065, 13.5, rustMat, 0, 8.4, 3, { seg: 8 }); // 生锈旗杆（无旗）
     const finial = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 8), rustMat);
     finial.position.set(0, 15.2, 3);

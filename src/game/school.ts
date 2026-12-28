@@ -706,6 +706,12 @@ export function buildSchool(b: Builder): CastleData {
   // ---------- 陈设 ----------
   const wardrobes: Wardrobe[] = [];
   const keySpots: KeySpot[] = [];
+  // 教室座位登记（Ma 12-28:每一个教室都要坐满学生）：classroom/oldclass
+  // 每张课桌登记一个座位，furnish 全部房间后统一实例化生成学生。
+  const studentSeats: {
+    code: string; name: string; x: number; y: number; z: number;
+    ry: number; pull: number;
+  }[] = [];
   const notes: NoteItem[] = [];
   let wid = 0;
   // 写实轮（扫描件，Poly Haven CC0）：原生尺寸实测——课桌 0.71×0.88×0.55、
@@ -896,17 +902,29 @@ export function buildSchool(b: Builder): CastleData {
           ? r.z0 + frontGap + ((d - frontGap - 0.85) * (j + 0.5)) / rows
           : r.z0 + (d * (j + 0.5)) / rows;
         if (Math.hypot(px - r.door.x, pz - r.door.z) < 1.9) continue;
-        const top = toppleEvery > 0 && (i * rows + j + seed) % toppleEvery === 4;
+        // 教室坐满学生:课桌椅不倒伏、椅子只轻微错位,每桌登记一座位
+        const isClass = r.type === 'classroom' || r.type === 'oldclass';
+        const top = !isClass && toppleEvery > 0 && (i * rows + j + seed) % toppleEvery === 4;
         const jx = jitter ? (hsh(i, j, 1) - 0.5) * 0.1 : 0;
         const jz = jitter ? (hsh(i, j, 2) - 0.5) * 0.08 : 0;
-        const dry = jitter ? (hsh(i, j, 3) - 0.5) * 0.07 + (hsh(i, j, 4) > 0.93 ? 0.3 : 0) : 0;
+        const dry = jitter ? (hsh(i, j, 3) - 0.5) * 0.07
+          + (!isClass && hsh(i, j, 4) > 0.93 ? 0.3 : 0) : 0;
         desk(px + jx, y, pz + jz, ry + dry, top);
         if (!top) {
-          const pull = jitter ? 0.5 + hsh(i, j, 5) * 0.18 : 0.55;
-          const cry = jitter
-            ? (hsh(i, j, 6) - 0.5) * 0.32 + (hsh(i, j, 7) > 0.94 ? 0.8 : 0) : 0;
-          chair(px + jx + (jitter ? (hsh(i, j, 8) - 0.5) * 0.14 : 0), y,
-            pz + jz + (ry === 0 ? pull : 0), ry + cry, (i + j + seed) % 9 === 5);
+          const pull = isClass ? 0.52 + hsh(i, j, 5) * 0.1
+            : jitter ? 0.5 + hsh(i, j, 5) * 0.18 : 0.55;
+          const cry = isClass ? (hsh(i, j, 6) - 0.5) * 0.1
+            : jitter
+              ? (hsh(i, j, 6) - 0.5) * 0.32 + (hsh(i, j, 7) > 0.94 ? 0.8 : 0) : 0;
+          const chx = px + jx + (jitter ? (hsh(i, j, 8) - 0.5) * (isClass ? 0.05 : 0.14) : 0);
+          const chz = pz + jz + (ry === 0 ? pull : 0);
+          chair(chx, y, chz, ry + cry, !isClass && (i + j + seed) % 9 === 5);
+          if (isClass) {
+            studentSeats.push({
+              code: r.code, name: r.name, x: chx, y, z: chz,
+              ry: ry + cry, pull,
+            });
+          }
         }
       }
     };
@@ -1107,6 +1125,175 @@ export function buildSchool(b: Builder): CastleData {
     }
   };
   for (const r of ROOMS) furnish(r);
+
+  // ---------- 教室坐满学生（Ma 12-28）----------
+  // 每部件一个 InstancedMesh（约 225 人共十余 draw call，全画质档都坐满，
+  // 低档不减人）；无新增碰撞（身体在课桌椅碰撞范围内），不挡门/过道。
+  // 姿势：多数趴桌/低头、少数僵直坐正朝讲台；校服蓝灰、无真人脸
+  // （头发盖住大半、面部无五官）、无血腥。静态无动画保帧率。
+  const studentStats = (() => {
+    const seats = studentSeats;
+    // 按教室分格:每间一个 Group 进引擎距离/楼层剔除,远处整间不画
+    const roomGroups = new Map<string, THREE.Group>();
+    type Part = {
+      code: string; geo: THREE.BufferGeometry; rough: number;
+      mats: THREE.Matrix4[]; colors: THREE.Color[];
+    };
+    type PartDef = { name: string; geo: THREE.BufferGeometry; rough: number };
+    const parts = new Map<string, Part>();
+    const part = (name: string, geo: THREE.BufferGeometry, rough = 0.94): PartDef =>
+      ({ name, geo, rough });
+    const partFor = (code: string, def: PartDef) => {
+      const k = `${code}:${def.name}`;
+      let p = parts.get(k);
+      if (!p) {
+        p = { code, geo: def.geo, rough: def.rough, mats: [], colors: [] };
+        parts.set(k, p);
+      }
+      return p;
+    };
+    const capsule = (r: number) => new THREE.CapsuleGeometry(r, 1, 2, 6);
+    const P = {
+      torso: part('torso', capsule(0.17)),
+      hips: part('hips', capsule(0.15)),
+      head: part('head', new THREE.SphereGeometry(1, 9, 7), 0.85),
+      hair: part('hair', new THREE.SphereGeometry(1, 9, 7), 0.96),
+      longHair: part('longHair', capsule(0.075), 0.96),
+      neck: part('neck', capsule(0.045), 0.85),
+      upperArm: part('upperArm', capsule(0.058)),
+      forearm: part('forearm', capsule(0.05)),
+      hand: part('hand', new THREE.SphereGeometry(1, 7, 5), 0.85),
+      thigh: part('thigh', capsule(0.068)),
+      shin: part('shin', capsule(0.05)),
+      shoe: part('shoe', new THREE.BoxGeometry(0.095, 0.06, 0.25), 0.8),
+      scarf: part('scarf', new THREE.BoxGeometry(0.13, 0.2, 0.03)),
+      book: part('book', new THREE.BoxGeometry(0.24, 0.025, 0.32), 0.98),
+    };
+    const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+    const hsh = (i: number, k: number) => {
+      const v = Math.sin(i * 127.1 + k * 311.7) * 43758.5453;
+      return v - Math.floor(v);
+    };
+    const pick = (arr: number[], v: number) =>
+      new THREE.Color(arr[Math.min(arr.length - 1, Math.floor(v * arr.length))]);
+    seats.forEach((seat, idx) => {
+      const base = new THREE.Matrix4().makeRotationY(seat.ry)
+        .setPosition(seat.x, seat.y, seat.z);
+      const put = (def: PartDef, local: THREE.Matrix4, color: THREE.Color) => {
+        const p = partFor(seat.code, def);
+        p.mats.push(base.clone().multiply(local));
+        p.colors.push(color);
+      };
+      const at = (pos: THREE.Vector3, eul: THREE.Euler, scl: THREE.Vector3) =>
+        new THREE.Matrix4().compose(pos,
+          new THREE.Quaternion().setFromEuler(eul), scl);
+      // 两点间胶囊（局部坐标，forward=-z 朝讲台）
+      const limb = (p: PartDef, a: THREE.Vector3, b: THREE.Vector3,
+        color: THREE.Color, flatX = 1) => {
+        const dir = b.clone().sub(a);
+        const len = Math.max(0.05, dir.length());
+        const geoR = (p.geo as THREE.CapsuleGeometry).parameters.radius;
+        const q = new THREE.Quaternion().setFromUnitVectors(
+          V(0, 1, 0), dir.clone().normalize());
+        put(p, new THREE.Matrix4().compose(
+          a.clone().add(b).multiplyScalar(0.5), q,
+          V(flatX, len / (1 + geoR * 2), 1)), color);
+      };
+      const s = 0.92 + hsh(idx, 1) * 0.13; // 身高微差
+      const poseV = hsh(idx, 2);
+      const pose = poseV < 0.45 ? 0 : poseV < 0.82 ? 1 : 2; // 趴桌/低头/僵直
+      const lean = (pose === 0 ? 0.9 : pose === 1 ? 0.34 : 0.05)
+        + (hsh(idx, 3) - 0.5) * 0.1;
+      const side = (hsh(idx, 4) - 0.5) * (pose === 0 ? 0.34 : 0.14);
+      const jacket = pick([0x2c3547, 0x4e565e, 0x232e42, 0x3a4452, 0x323e52], hsh(idx, 5));
+      const trousers = pick([0x1e2531, 0x181e28, 0x272f3d], hsh(idx, 6));
+      const skin = pick([0x8d7663, 0x7f6a58, 0x96826e], hsh(idx, 7));
+      const hairC = pick([0x100d0b, 0x17120e, 0x0c0b0d], hsh(idx, 8));
+      const hip = V(0, 0.52, 0.04);
+      const dirV = V(0, Math.cos(lean), -Math.sin(lean));
+      const shoulder = hip.clone().addScaledVector(dirV, 0.46 * s);
+      const headC = hip.clone().addScaledVector(dirV, 0.63 * s)
+        .add(V(side * 0.12, pose === 0 ? -0.09 : pose === 1 ? -0.045 : 0,
+          pose === 0 ? -0.03 : pose === 1 ? -0.05 : 0));
+      limb(P.torso, hip, shoulder, jacket, 1.38);
+      limb(P.hips, V(-0.1, 0.5, 0.05), V(0.1, 0.5, 0.05), trousers);
+      limb(P.neck, shoulder.clone().add(V(0, 0.02, -0.01)),
+        headC.clone().add(V(0, -0.07, 0.02)), skin);
+      const headEul = new THREE.Euler(
+        -(lean * 0.75 + (pose === 1 ? 0.35 : pose === 2 ? 0.04 : 0.12)), 0, side);
+      put(P.head, at(headC, headEul, V(0.098, 0.116, 0.104).multiplyScalar(s)), skin);
+      put(P.hair, at(headC.clone().add(V(0, 0.028, 0.03)), headEul,
+        V(0.108, 0.124, 0.114).multiplyScalar(s)), hairC);
+      if (hsh(idx, 9) < 0.48) { // 长发垂背
+        limb(P.longHair, headC.clone().add(V(0, 0.03, 0.09)),
+          hip.clone().add(V(side * 0.1, 0.16, 0.17)), hairC, 1.45);
+      }
+      if (hsh(idx, 10) < 0.4) { // 红领巾（暗红，不鲜艳）
+        const sc = shoulder.clone().add(V(0, -0.1, -0.15));
+        put(P.scarf, at(sc, new THREE.Euler(-lean - 0.25, 0, 0), V(1, 1, 1)),
+          new THREE.Color(0x5e2626));
+      }
+      for (const sd of [-1, 1]) {
+        const sh = shoulder.clone().add(V(sd * 0.2, -0.02, 0));
+        const elbow = pose === 0
+          ? V(sd * 0.27, 0.8, -seat.pull + 0.16)
+          : V(sd * 0.24, 0.63, -0.16);
+        const hand = pose === 0
+          ? V(sd * 0.17, 0.81, -seat.pull + 0.02)
+          : V(sd * (0.13 + hsh(idx, 11 + sd) * 0.06), 0.8, -seat.pull + 0.1);
+        limb(P.upperArm, sh, elbow, jacket);
+        limb(P.forearm, elbow, hand, jacket);
+        put(P.hand, at(hand, new THREE.Euler(0, 0, 0),
+          V(0.04, 0.03, 0.055)), skin);
+        const knee = V(sd * (0.12 + hsh(idx, 13 + sd) * 0.03), 0.45, -0.33);
+        const ankle = V(sd * 0.13, 0.08, -0.28 - hsh(idx, 15 + sd) * 0.08);
+        limb(P.thigh, V(sd * 0.1, 0.49, 0.02), knee, trousers);
+        limb(P.shin, knee, ankle, trousers);
+        put(P.shoe, at(V(ankle.x, 0.035, ankle.z - 0.07),
+          new THREE.Euler(0, (hsh(idx, 17 + sd) - 0.5) * 0.3, 0), V(1, 1, 1)),
+          pick([0x1b1b1e, 0x6f6f6a, 0x2a2d33], hsh(idx, 19 + sd)));
+      }
+      if (hsh(idx, 21) < 0.72) { // 桌面课本/练习册
+        put(P.book, at(V((hsh(idx, 22) - 0.5) * 0.3, 0.785, -seat.pull + 0.04),
+          new THREE.Euler(0, (hsh(idx, 23) - 0.5) * 0.5, 0), V(1, 1, 1)),
+          pick([0x8b8d84, 0x6d7683, 0x7d6f63, 0x5f6d66], hsh(idx, 24)));
+      }
+    });
+    for (const p of parts.values()) {
+      if (!p.mats.length) continue;
+      const inst = new THREE.InstancedMesh(p.geo,
+        new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: p.rough }),
+        p.mats.length);
+      p.mats.forEach((mtx, i) => {
+        inst.setMatrixAt(i, mtx);
+        inst.setColorAt(i, p.colors[i]);
+      });
+      inst.instanceMatrix.needsUpdate = true;
+      if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+      inst.castShadow = false;
+      inst.receiveShadow = true;
+      inst.frustumCulled = false;
+      let rg = roomGroups.get(p.code);
+      if (!rg) {
+        rg = new THREE.Group();
+        rg.name = `school-students-${p.code}`;
+        roomGroups.set(p.code, rg);
+        b.group.add(rg);
+      }
+      rg.add(inst);
+    }
+    const byRoom = new Map<string, { code: string; name: string; seats: number; students: number }>();
+    for (const seat of seats) {
+      const e = byRoom.get(seat.code)
+        ?? { code: seat.code, name: seat.name, seats: 0, students: 0 };
+      e.seats++; e.students++;
+      byRoom.set(seat.code, e);
+    }
+    return {
+      rooms: [...byRoom.values()].sort((a, b2) => a.code.localeCompare(b2.code)),
+      totalSeats: seats.length, totalStudents: seats.length,
+    };
+  })();
 
   // ---------- 走廊扫描小件（五层同规，贴墙不挡路） ----------
   // 北走廊：灭火器在两间教室门之间的墙面（门 x=±12.5/±20.5，取 ±16.5），
@@ -2624,5 +2811,6 @@ export function buildSchool(b: Builder): CastleData {
     rain,
     auditMeshes,
     standables: b.standables,
+    studentStats,
   };
 }

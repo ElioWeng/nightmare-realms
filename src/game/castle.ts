@@ -109,6 +109,10 @@ export interface CastleData {
   houseWindows?: { id: number; sash: THREE.Group; baseY: number }[]; // 旧宅可开关窗扇
   houseAnomaly?: THREE.Group; // 旧宅阶段空间异变组
   scannedPlacements?: ScannedPlacement[]; // 最高档真实扫描道具登记（engine 懒加载）
+  studentStats?: { // 学校教室坐满学生审计（每间教室座位数/学生数）
+    rooms: { code: string; name: string; seats: number; students: number }[];
+    totalSeats: number; totalStudents: number;
+  };
 }
 
 /** 学校解谜交互点（engine 状态机按 id 推进） */

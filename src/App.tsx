@@ -8,7 +8,7 @@ import {
   DEFAULT_KEYBINDS, KEY_ACTIONS, keyLabel, loadKeybinds, normalizeCode, saveKeybinds,
   type KeyAction, type Keybinds,
 } from './game/keybinds';
-import { MAPS, isMapId, isDifficulty, DIFFICULTY_LABEL, DIFFICULTY_GHOSTS, type MapId, type Difficulty } from './game/config';
+import { BUILD_VERSION, MAPS, isMapId, isDifficulty, DIFFICULTY_LABEL, DIFFICULTY_GHOSTS, type MapId, type Difficulty } from './game/config';
 import { MenuAmbience } from './game/audio';
 import IntroSplash, { playIntroCardSpring } from './IntroSplash';
 import InstallButton from './InstallPrompt';
@@ -2247,6 +2247,7 @@ export default function App() {
               {/* PWA：添加到主屏幕（standalone 打开时自动隐藏） */}
               <InstallButton />
             </div>
+            <p className="mt-2 text-[11px] tracking-[0.3em] text-white/35">版本 {BUILD_VERSION}</p>
 
             {/* 联机合作：2–4 人，房主权威同步 */}
             <div className="glass intro-card mx-auto mt-5 max-w-[460px] rounded-3xl p-4">

@@ -5,7 +5,7 @@
  * - /api/ 信令接口：永不缓存
  * 改缓存策略或素材清单时 bump VERSION，旧缓存会在 activate 时清掉。
  */
-const VERSION = 'v13';
+const VERSION = 'v14';
 const SHELL_CACHE = `nightmare-shell-${VERSION}`;
 const RUNTIME_CACHE = `nightmare-runtime-${VERSION}`;
 const KNOWN_CACHES = [SHELL_CACHE, RUNTIME_CACHE];
@@ -70,6 +70,10 @@ function isHtmlRequest(request, url) {
   );
 }
 
+self.addEventListener('message', (event) => {
+  if (event.data === 'SKIP_WAITING') self.skipWaiting();
+});
+
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
@@ -84,7 +88,7 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       (async () => {
         try {
-          const fresh = await fetch(request);
+          const fresh = await fetch(request, { cache: 'no-store' }); // 绕HTTP缓存,真机必拿最新HTML
           if (fresh.ok) {
             const cache = await caches.open(SHELL_CACHE);
             cache.put('./index.html', fresh.clone()).catch(() => {});

@@ -32,7 +32,18 @@ if (viteEnv?.PROD && !isNativeShell && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     const base = viteEnv.BASE_URL || './';
     navigator.serviceWorker
-      .register(`${base}sw.js`, { scope: base })
+      .register(`${base}sw.js`, { scope: base, updateViaCache: 'none' })
+      .then((reg) => {
+        reg.update().catch(() => {}); // 每次打开主动查新版,不等浏览器周期检查
+        reg.addEventListener('updatefound', () => {
+          const worker = reg.installing;
+          worker?.addEventListener('statechange', () => {
+            if (worker.state === 'installed' && navigator.serviceWorker.controller) {
+              worker.postMessage('SKIP_WAITING'); // 新版立刻接管,旧缓存 activate 时清掉
+            }
+          });
+        });
+      })
       .catch(() => { /* SW 注册失败不影响游戏本身 */ });
   });
 }

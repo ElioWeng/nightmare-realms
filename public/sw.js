@@ -5,7 +5,7 @@
  * - /api/ 信令接口：永不缓存
  * 改缓存策略或素材清单时 bump VERSION，旧缓存会在 activate 时清掉。
  */
-const VERSION = 'v14';
+const VERSION = 'v15';
 const SHELL_CACHE = `nightmare-shell-${VERSION}`;
 const RUNTIME_CACHE = `nightmare-runtime-${VERSION}`;
 const KNOWN_CACHES = [SHELL_CACHE, RUNTIME_CACHE];

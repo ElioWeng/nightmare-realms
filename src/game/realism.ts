@@ -259,7 +259,259 @@ export function applyRealismPass(data: CastleData, mapId: MapId) {
       d.scale.set(0.6 + rnd(), 1, 1);
     });
 
-  group.userData.stats = { shadowCount, trimCount: trimGeos.length, pools: poolGeos.length, clutter: spots.length };
+
+  // 7) 建筑本体层（Ma 12-28「建筑物不够真实」）：墙面分层/壁柱/污渍水痕/
+  // 管道风口暖气片/门框包边/地面拼缝积水/天花水渍。全部合并零碰撞，
+  // 沿墙碰撞段生成，四图统一；凸出墙面≤0.16m 不挡路不挡门。
+  const stainTex = canvasTex(256, (g, s2) => {
+    g.clearRect(0, 0, s2, s2);
+    for (let i = 0; i < 26; i++) {
+      const x = rnd() * s2, y = rnd() * s2 * 0.55, r = 14 + rnd() * 70;
+      const gr = g.createRadialGradient(x, y, 0, x, y, r);
+      const tone = rnd() < 0.6 ? '46,44,38' : rnd() < 0.5 ? '58,64,52' : '70,58,44';
+      gr.addColorStop(0, `rgba(${tone},${0.16 + rnd() * 0.26})`);
+      gr.addColorStop(1, `rgba(${tone},0)`);
+      g.fillStyle = gr; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();
+    }
+    for (let i = 0; i < 12; i++) { // 顶部往下淌的水痕
+      const x = rnd() * s2, w = 3 + rnd() * 9, len = s2 * (0.35 + rnd() * 0.65);
+      const gr = g.createLinearGradient(0, 0, 0, len);
+      gr.addColorStop(0, `rgba(50,48,40,${0.22 + rnd() * 0.2})`);
+      gr.addColorStop(1, 'rgba(50,48,40,0)');
+      g.fillStyle = gr; g.fillRect(x, 0, w, len);
+    }
+    for (let i = 0; i < 700; i++) { // 霉斑点
+      g.fillStyle = `rgba(40,46,38,${0.15 + rnd() * 0.3})`;
+      g.beginPath(); g.arc(rnd() * s2, s2 * 0.45 + rnd() * s2 * 0.55, 0.8 + rnd() * 2.6, 0, 7); g.fill();
+    }
+  });
+  const baseGrimeTex = canvasTex(128, (g, s2) => {
+    const gr = g.createLinearGradient(0, 0, 0, s2);
+    gr.addColorStop(0, 'rgba(30,28,24,0)');
+    gr.addColorStop(0.75, 'rgba(30,28,24,0.28)');
+    gr.addColorStop(1, 'rgba(22,20,17,0.55)');
+    g.fillStyle = gr; g.fillRect(0, 0, s2, s2);
+  });
+  const slatTex = canvasTex(128, (g, s2) => {
+    g.fillStyle = '#3c4245'; g.fillRect(0, 0, s2, s2);
+    for (let y = 8; y < s2 - 6; y += 14) {
+      g.fillStyle = '#14181a'; g.fillRect(8, y, s2 - 16, 7);
+      g.fillStyle = 'rgba(200,210,215,0.35)'; g.fillRect(8, y + 7, s2 - 16, 2);
+    }
+    g.strokeStyle = 'rgba(160,168,172,0.6)'; g.lineWidth = 5; g.strokeRect(2, 2, s2 - 4, s2 - 4);
+  });
+  const finTex = canvasTex(128, (g, s2) => {
+    g.fillStyle = '#565c5e'; g.fillRect(0, 0, s2, s2);
+    for (let x = 4; x < s2; x += 13) {
+      g.fillStyle = 'rgba(18,20,20,0.75)'; g.fillRect(x, 6, 5, s2 - 12);
+      g.fillStyle = 'rgba(205,212,214,0.4)'; g.fillRect(x + 5, 6, 2, s2 - 12);
+    }
+  });
+  const archGeos: THREE.BufferGeometry[] = []; // 壁柱/腰线/画镜线/门框包边（同 trim 材质）
+  const pipeGeos: THREE.BufferGeometry[] = [];
+  const stainGeos: THREE.BufferGeometry[] = [];
+  const baseGrimeGeos: THREE.BufferGeometry[] = [];
+  const ventGeos: THREE.BufferGeometry[] = [];
+  const radiatorGeos: THREE.BufferGeometry[] = [];
+  const ceilStainGeos: THREE.BufferGeometry[] = [];
+  const doorNear = (x: number, z: number, r: number) =>
+    data.roomDoors.some((d) => Math.hypot(x - d.x, z - d.z) < r);
+  let archCount = 0;
+  for (const c of data.colliders) {
+    if (c.tag !== 'wall') continue;
+    const w = c.maxX - c.minX, d = c.maxZ - c.minZ, h = c.maxY - c.minY;
+    if (h < 2.0) continue;
+    const horiz = w >= d, len = horiz ? w : d;
+    if (len < 1.0) continue;
+    const thick = horiz ? d : w;
+    const cx0 = (c.minX + c.maxX) / 2, cz0 = (c.minZ + c.maxZ) / 2;
+    for (const side of [-1, 1]) {
+      const off = thick / 2;
+      const fx = horiz ? cx0 : cx0 + side * off;
+      const fz = horiz ? cz0 + side * off : cz0;
+      // 腰线(0.95m)+画镜线(顶下0.45m)：墙面水平分层
+      for (const [ry, rh, rd] of [[0.95, 0.055, 0.045], [h - 0.45, 0.04, 0.035]] as const) {
+        if (ry < 0.6 || ry > h - 0.25) continue;
+        const geo = new THREE.BoxGeometry(horiz ? len : rd, rh, horiz ? rd : len);
+        geo.translate(horiz ? cx0 : fx + side * rd / 2, c.minY + ry, horiz ? fz + side * rd / 2 : cz0);
+        archGeos.push(geo);
+      }
+      // 墙根积灰渐变带
+      {
+        const geo = new THREE.PlaneGeometry(len, 0.58);
+        if (!horiz) geo.rotateY(Math.PI / 2);
+        if ((horiz && side < 0) || (!horiz && side > 0)) geo.rotateY(Math.PI);
+        geo.translate(horiz ? cx0 : fx + side * 0.012, c.minY + 0.29, horiz ? fz + side * 0.012 : cz0);
+        baseGrimeGeos.push(geo);
+      }
+      // 壁柱：长墙每约3.2m一道凸出0.07m，给立面/走廊纵深凹凸
+      if (len > 3.4) {
+        const n = Math.floor(len / 3.2);
+        for (let i = 1; i <= n; i++) {
+          const t = -len / 2 + (len * i) / (n + 1);
+          const px = horiz ? cx0 + t : fx + side * 0.035;
+          const pz = horiz ? fz + side * 0.035 : cz0 + t;
+          if (doorNear(px, pz, 0.85)) continue;
+          const geo = new THREE.BoxGeometry(horiz ? 0.34 : 0.07, h, horiz ? 0.07 : 0.34);
+          geo.translate(px, c.minY + h / 2, pz);
+          archGeos.push(geo); archCount++;
+          const cap = new THREE.BoxGeometry(horiz ? 0.44 : 0.11, 0.12, horiz ? 0.11 : 0.44);
+          cap.translate(px, c.maxY - 0.32, pz); archGeos.push(cap);
+          const foot = new THREE.BoxGeometry(horiz ? 0.44 : 0.11, 0.18, horiz ? 0.11 : 0.44);
+          foot.translate(px, c.minY + 0.09, pz); archGeos.push(foot);
+        }
+      }
+      // 污渍水痕贴花：随机段落，真实尺度1.6~3.4m宽
+      if (len > 2.2 && rnd() < 0.62) {
+        const sw = 1.6 + rnd() * 1.8, sh = 1.8 + rnd() * Math.min(1.6, h - 1.4);
+        const t = (rnd() - 0.5) * Math.max(0, len - sw);
+        const px = horiz ? cx0 + t : fx + side * 0.014;
+        const pz = horiz ? fz + side * 0.014 : cz0 + t;
+        if (!doorNear(px, pz, 1.0)) {
+          const geo = new THREE.PlaneGeometry(sw, sh);
+          if (!horiz) geo.rotateY(Math.PI / 2);
+          if ((horiz && side < 0) || (!horiz && side > 0)) geo.rotateY(Math.PI);
+          geo.translate(px, c.minY + h - sh / 2 - 0.05, pz);
+          stainGeos.push(geo); archCount++;
+        }
+      }
+      // 管道：墙顶双管（学校/医院/旧宅），古堡改托梁块
+      if (h > 2.7 && len > 2.6) {
+        if (mapId === 'castle') {
+          const n = Math.floor(len / 1.6);
+          for (let i = 0; i <= n; i++) {
+            const t = -len / 2 + (len * i) / Math.max(1, n);
+            const geo = new THREE.BoxGeometry(horiz ? 0.22 : 0.3, 0.3, horiz ? 0.3 : 0.22);
+            geo.translate(horiz ? cx0 + t : fx + side * 0.15, c.maxY - 0.42, horiz ? fz + side * 0.15 : cz0 + t);
+            archGeos.push(geo);
+          }
+        } else {
+          for (const [pr, py, po] of [[0.045, h - 0.34, 0.1], [0.028, h - 0.52, 0.07]] as const) {
+            const geo = new THREE.CylinderGeometry(pr, pr, len, 8);
+            if (horiz) geo.rotateZ(Math.PI / 2); else geo.rotateX(Math.PI / 2);
+            geo.translate(horiz ? cx0 : fx + side * po, c.minY + py, horiz ? fz + side * po : cz0);
+            pipeGeos.push(geo);
+          }
+        }
+      }
+      // 空调/排风口格栅（近天花，随机）
+      if (mapId !== 'castle' && len > 3 && h > 2.6 && rnd() < 0.3) {
+        const t = (rnd() - 0.5) * (len - 1.4);
+        const px = horiz ? cx0 + t : fx + side * 0.035;
+        const pz = horiz ? fz + side * 0.035 : cz0 + t;
+        if (!doorNear(px, pz, 1.1)) {
+          const geo = new THREE.BoxGeometry(horiz ? 0.78 : 0.07, 0.4, horiz ? 0.07 : 0.78);
+          geo.translate(px, c.maxY - 0.62, pz);
+          ventGeos.push(geo); archCount++;
+        }
+      }
+      // 暖气片（墙根，随机，避门）
+      if (mapId !== 'castle' && len > 3.2 && rnd() < 0.22) {
+        const t = (rnd() - 0.5) * (len - 1.8);
+        const px = horiz ? cx0 + t : fx + side * 0.09;
+        const pz = horiz ? fz + side * 0.09 : cz0 + t;
+        if (!doorNear(px, pz, 1.5)) {
+          const geo = new THREE.BoxGeometry(horiz ? 1.15 : 0.13, 0.56, horiz ? 0.13 : 1.15);
+          geo.translate(px, c.minY + 0.42, pz);
+          radiatorGeos.push(geo); archCount++;
+        }
+      }
+      // 天花水渍（贴墙顶面随机）
+      if (len > 3 && rnd() < 0.4) {
+        const t = (rnd() - 0.5) * (len - 1.6);
+        const px = horiz ? cx0 + t : fx + side * (0.5 + rnd() * 0.7);
+        const pz = horiz ? fz + side * (0.5 + rnd() * 0.7) : cz0 + t;
+        const geo = new THREE.PlaneGeometry(1.2 + rnd() * 1.4, 1.0 + rnd() * 1.2);
+        geo.rotateX(Math.PI / 2);
+        geo.translate(px, c.maxY - 0.03, pz);
+        ceilStainGeos.push(geo);
+      }
+    }
+  }
+  // 门框包边：两侧门套+门楣套，深度凸出墙面，给门洞真实厚度
+  for (const door of data.roomDoors) {
+    const horiz = Math.abs(door.nx) > Math.abs(door.nz); // 法线沿x=门在z墙上
+    const lw = door.leafW ?? door.width, lh = door.leafH ?? 2.12;
+    const baseY2 = door.pivot.position.y || 0;
+    for (const sgn of [-1, 1]) {
+      const geo = new THREE.BoxGeometry(horiz ? 0.44 : 0.15, lh + 0.1, horiz ? 0.15 : 0.44);
+      geo.translate(
+        door.x + (horiz ? 0 : sgn * (lw / 2 + 0.08)),
+        baseY2 + (lh + 0.1) / 2,
+        door.z + (horiz ? sgn * (lw / 2 + 0.08) : 0));
+      archGeos.push(geo);
+    }
+    const head = new THREE.BoxGeometry(horiz ? 0.44 : lw + 0.42, 0.15, horiz ? lw + 0.42 : 0.44);
+    head.translate(door.x, baseY2 + lh + 0.12, door.z);
+    archGeos.push(head); archCount++;
+  }
+  const addMerged = (geos: THREE.BufferGeometry[], mat: THREE.Material, order = 0) => {
+    if (!geos.length) return;
+    const merged = mergeGeometries(geos);
+    geos.forEach((g) => g.dispose());
+    if (!merged) return;
+    const m = new THREE.Mesh(merged, mat);
+    m.renderOrder = order; m.userData.noCull = true;
+    group.add(m);
+  };
+  addMerged(archGeos, trimMat);
+  addMerged(pipeGeos, new THREE.MeshStandardMaterial({
+    color: 0x4c5152, roughness: 0.42, metalness: 0.72, map: grime, envMapIntensity: 1.1,
+  }));
+  addMerged(stainGeos, new THREE.MeshBasicMaterial({
+    map: stainTex, transparent: true, depthWrite: false, opacity: 0.9,
+  }), 1);
+  addMerged(baseGrimeGeos, new THREE.MeshBasicMaterial({
+    map: baseGrimeTex, transparent: true, depthWrite: false,
+  }), 1);
+  addMerged(ceilStainGeos, new THREE.MeshBasicMaterial({
+    map: stainTex, transparent: true, depthWrite: false, opacity: 0.75, side: THREE.DoubleSide,
+  }), 1);
+  addMerged(ventGeos, new THREE.MeshStandardMaterial({
+    map: slatTex, roughness: 0.55, metalness: 0.45, envMapIntensity: 0.8,
+  }));
+  addMerged(radiatorGeos, new THREE.MeshStandardMaterial({
+    map: finTex, roughness: 0.48, metalness: 0.55, envMapIntensity: 0.9,
+  }));
+
+  // 8) 地面拼缝+磨损+积水反光：每层伸缩缝网格(薄暗线,家具下自然遮挡)+
+  // 墙边积水洼(高反射) + 磨损暗斑。只贴地面零碰撞。
+  const floorH = mapId === 'castle' ? 5.4 : 4;
+  const seamGeos: THREE.BufferGeometry[] = [];
+  for (const room of data.rooms) {
+    const fy = room.floor * floorH;
+    for (let x = Math.ceil(room.x0 / 2.4) * 2.4; x <= room.x1; x += 2.4) {
+      const geo = new THREE.BoxGeometry(0.025, 0.006, room.z1 - room.z0);
+      geo.translate(x, fy + 0.006, (room.z0 + room.z1) / 2); seamGeos.push(geo);
+    }
+    for (let z = Math.ceil(room.z0 / 2.4) * 2.4; z <= room.z1; z += 2.4) {
+      const geo = new THREE.BoxGeometry(room.x1 - room.x0, 0.006, 0.025);
+      geo.translate((room.x0 + room.x1) / 2, fy + 0.006, z); seamGeos.push(geo);
+    }
+  }
+  addMerged(seamGeos, new THREE.MeshBasicMaterial({ color: 0x101214, transparent: true, opacity: 0.5 }), 1);
+  const puddleGeos: THREE.BufferGeometry[] = [];
+  const wearGeos: THREE.BufferGeometry[] = [];
+  for (const [x, z] of spots) {
+    if (rnd() < 0.16) {
+      const geo = new THREE.CircleGeometry(0.35 + rnd() * 0.75, 18);
+      geo.rotateX(-Math.PI / 2); geo.scale(1, 1, 0.55 + rnd() * 0.5);
+      geo.translate(x, baseY + 0.009, z); puddleGeos.push(geo);
+    } else if (rnd() < 0.3) {
+      const geo = new THREE.PlaneGeometry(0.9 + rnd() * 1.6, 0.9 + rnd() * 1.6);
+      geo.rotateX(-Math.PI / 2);
+      geo.translate(x, baseY + 0.008, z); wearGeos.push(geo);
+    }
+  }
+  addMerged(puddleGeos, new THREE.MeshStandardMaterial({
+    color: 0x2a363c, roughness: 0.05, metalness: 0.35, envMapIntensity: 1.7,
+    transparent: true, opacity: 0.5,
+  }), 2);
+  addMerged(wearGeos, new THREE.MeshBasicMaterial({
+    map: shadowTex, transparent: true, depthWrite: false, opacity: 0.32,
+  }), 1);
+
+  group.userData.stats = { shadowCount, trimCount: trimGeos.length, pools: poolGeos.length, clutter: spots.length, archCount };
   data.group.add(group);
   return { shadowCount, trimCount: trimGeos.length, pools: poolGeos.length, clutter: spots.length };
 }

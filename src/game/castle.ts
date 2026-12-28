@@ -755,14 +755,14 @@ export class Builder {
     housing.position.y = 0.18;
     g.add(housing);
     const tubeMat = new THREE.MeshStandardMaterial({
-      color: 0xe8f0f4, roughness: 0.35, emissive: this.school ? 0xdcebff : 0xbfe6cc, emissiveIntensity: 1.5,
+      color: 0xe8f0f4, roughness: 0.35, emissive: this.school ? 0xdcebff : 0xbfe6cc, emissiveIntensity: this.school ? 0.9 : 1.5, // 学校昏暗轮:壁灯自发光压低
     });
     const tube = new THREE.Mesh(
       this.cylGeo(0.032, 0.032, wallMount ? 0.8 : 0.22, 10), tubeMat);
     tube.position.set(0, 0.18, 0.07);
     g.add(tube);
     const glow = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: this.glowTex, color: this.school ? 0xdcebff : 0xcfe8d8, transparent: true, opacity: 0.34,
+      map: this.glowTex, color: this.school ? 0xdcebff : 0xcfe8d8, transparent: true, opacity: this.school ? 0.2 : 0.34,
       blending: THREE.AdditiveBlending, depthWrite: false,
     }));
     glow.scale.set(1.15, 1.5, 1);
@@ -789,7 +789,7 @@ export class Builder {
     }
     const tubeMat = new THREE.MeshStandardMaterial({
       color: 0xeaf2f6, roughness: 0.3, emissive: this.school ? 0xe2f0ff : 0xc8ecd4,
-      emissiveIntensity: this.school ? 2.8 : 1.7, // 学校灯管高亮溢出（后处理泛光阈值之上）
+      emissiveIntensity: this.school ? 1.6 : 1.7, // 学校昏暗轮:灯管不再高亮溢出,光池局部化
     });
     let firstTube: THREE.Mesh | null = null;
     for (const sz of [-0.09, 0.09]) {
@@ -800,7 +800,7 @@ export class Builder {
       if (!firstTube) firstTube = tube;
     }
     const glow = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: this.glowTex, color: this.school ? 0xdcebff : 0xcfe8d8, transparent: true, opacity: 0.36,
+      map: this.glowTex, color: this.school ? 0xdcebff : 0xcfe8d8, transparent: true, opacity: this.school ? 0.22 : 0.36,
       blending: THREE.AdditiveBlending, depthWrite: false,
     }));
     glow.scale.set(1.5, 0.75, 1); // Ma白点:灯光晕缩小减弱

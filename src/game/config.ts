@@ -30,7 +30,7 @@ export const MODEL_CONFIG: { monsterUrl: string; props: PropModelConfig[] } = {
 };
 
 /** 构建版本号：与 public/sw.js VERSION 同步 bump，主页可见，方便确认真机拿到新版 */
-export const BUILD_VERSION = 'v15';
+export const BUILD_VERSION = 'v16';
 
 /** 古堡尺寸常量（单位：米） */
 export const CASTLE = {
@@ -150,13 +150,13 @@ export const MAPS: Record<MapId, MapTheme> = {
     hideName: '储物柜',
     noteName: '纸条',
     doorName: '操场中央铁门',
-    fogColor: 0x0a1116, // 青黑雾（《十四樓》式：走廊尽头被青雾吞没）
-    fogDensity: 0.019, // 写实轮:中庭立面/操场全景清晰 // 雾加重：走廊纵深去饱和融化；中庭仰视 5 层立面仍可见
-    hemiSky: 0x46565e, // 青绿冷天光（青橙调色阴影侧）
-    hemiGround: 0x0d1214,
-    hemiIntensity: 0.38, // 写实轮:中庭立面有层次不死黑;写实第三轮:暗部压暗,靠光池/手电层次：靠走廊荧光灯光池+暖窗光+手电布光
+    fogColor: 0x05090d, // 昏暗轮(Ma:学校不够昏暗):夜色更沉,走廊纵深渐黑
+    fogDensity: 0.024, // 雾加重:远端融进黑暗,中庭仰视 5 层立面仍可辨
+    hemiSky: 0x2c3a40, // 冷天光压暗
+    hemiGround: 0x070a0b,
+    hemiIntensity: 0.2, // 环境光砍近半:靠手电圈+局部灯池布光,圈外压暗
     lampColor: 0xd8ecff, // 走廊荧光灯冷白光池
-    lampIntensity: 7.5, // decay=2：灯下形成一串衰减光池（原 3.4 太平）
+    lampIntensity: 4.6, // 光池更局部:灯下亮、灯间黑(decay=2)
     flashColor: 0xe4f0ff, // 手电冷白（学校）
     floors: 5,
   },

@@ -2260,7 +2260,7 @@ export function buildSchool(b: Builder): CastleData {
     const warmWins: THREE.BufferGeometry[] = [];
     const warmStreaks: THREE.BufferGeometry[] = [];
     ROOMS.forEach((r, i) => {
-      if ((i * 7 + r.floor * 3) % 3 !== 0) return; // 约 1/3 教室透暖光
+      if ((i * 7 + r.floor * 3) % 5 !== 0) return; // 昏暗轮:约 1/5 教室透暖光,大半全黑
       const y = r.floor * F;
       // 门侧教室窗透暖光（避开门牌/对联：切向偏 1.65m）
       const tx = r.door.nz, tz = r.door.nx;
@@ -2290,10 +2290,10 @@ export function buildSchool(b: Builder): CastleData {
       return tex;
     })();
     const warmMat = new THREE.MeshBasicMaterial({ map: warmTex, color: 0xffd9ae });
-    warmMat.color.multiplyScalar(1.3); // 略超亮进泛光阈值
+    warmMat.color.multiplyScalar(0.75); // 昏暗轮:暖窗压暗,不再超亮泛光
     merged(warmWins, warmMat, fxGroup);
     merged(warmStreaks, new THREE.MeshBasicMaterial({
-      map: streakTex, color: 0xff9a4d, transparent: true, opacity: 0.3,
+      map: streakTex, color: 0xff9a4d, transparent: true, opacity: 0.16, // 昏暗轮:暖窗地面光晕压暗
       blending: THREE.AdditiveBlending, depthWrite: false,
     }), fxGroup);
     // 走廊尽头青色微光锚点（看不到头的压迫感）

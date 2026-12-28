@@ -482,6 +482,8 @@ export class Game {
   private jumpscareT = 0; // 突脸已持续秒数（1.3 秒后切 Game Over）
   private jumpscareGhost: Ghost | null = null;
   static readonly BASE_EXPOSURE = 1.17; // 写实轮:曝光抬回,靠光池/雾深做层次不靠死黑 // 平时曝光（原 1.22，调暗一档）
+  /** 学校昏暗轮(Ma:学校不够昏暗):只学校曝光压到 0.98,其余三图不变 */
+  private get baseExposure(): number { return this.mapId === 'school' ? 0.98 : Game.BASE_EXPOSURE; }
   private menuTime = 0;
 
   // 联机
@@ -671,6 +673,7 @@ export class Game {
     }
 
     this.audio.setTheme(initialMap);
+    this.applyTheme(); // 初始图也套主题光照(手电锥角/月光/曝光),不只切图时
     window.addEventListener('resize', this.onResize);
     window.addEventListener('orientationchange', this.onResize);
     window.visualViewport?.addEventListener('resize', this.onResize);
@@ -972,7 +975,7 @@ export class Game {
     }
     // 最高档：环境反射+Baked AO 强度拉满（真实反射/接触感）；其余档回落
     const maxOn = this.qualityMode === 'max' && stage === 0;
-    this.scene.environmentIntensity = maxOn ? 0.58 : 0.4; // IBL 近似:最高档环境反射拉满不过曝
+    this.scene.environmentIntensity = this.mapId === 'school' ? (maxOn ? 0.34 : 0.26) : maxOn ? 0.58 : 0.4; // 学校昏暗轮:环境反射压低,暗部不泛灰
     if (this.volCone) this.volCone.visible = stage <= 1 && this.phase === 'playing';
     if (this.castle) {
       this.castle.group.traverse((o) => {
@@ -996,7 +999,7 @@ export class Game {
       const maxOn = this.qualityMode === 'max' && this.qualityStage === 0;
       this.postMat.uniforms.uMax.value = maxOn ? 1 : 0;
       this.postMat.uniforms.uGrain.value = maxOn ? 0.008 : 0.005;
-      this.postMat.uniforms.uVignette.value = maxOn ? 0.35 : 0.28;
+      this.postMat.uniforms.uVignette.value = (maxOn ? 0.35 : 0.28) + (this.mapId === 'school' ? 0.14 : 0); // 学校昏暗轮:暗角加重
       const dyaw = this.camera.rotation.y - this.prevCamYaw;
       const dpitch = this.camera.rotation.x - this.prevCamPitch;
       this.prevCamYaw = this.camera.rotation.y;
@@ -1152,9 +1155,13 @@ export class Game {
     this.hemi.intensity = th.hemiIntensity;
     this.flashlight.color.setHex(th.flashColor);
     this.moon.color.setHex(this.mapId === 'castle' ? 0x54687e : 0x66788c); // 古堡月光更冷
-    this.moon.intensity = this.mapId === 'castle' ? 0.3 : this.mapId === 'school' ? 1.25 : this.mapId === 'house' ? 0.22 : 0.14;
+    this.moon.intensity = this.mapId === 'castle' ? 0.3 : this.mapId === 'school' ? 0.45 : this.mapId === 'house' ? 0.22 : 0.14; // 学校月光压暗:院子/操场夜色更沉
     this.moon.position.set(this.mapId === 'school' ? 10 : -6, 30, this.mapId === 'school' ? 42 : -20); // 学校月光从中庭南天照立面 // 医院月光压暗/学校午夜月光
     for (const pl of this.candleLights) pl.color.setHex(th.lampColor);
+    // 学校昏暗轮:手电锥角收窄+距离缩短,圈内亮度不变看得清线索门牌,圈外更黑
+    this.flashlight.angle = this.mapId === 'school' ? 0.52 : 0.63;
+    this.flashlight.distance = this.mapId === 'school' ? 34 : 42;
+    this.renderer.toneMappingExposure = this.baseExposure;
     this.audio.setTheme(this.mapId);
   }
 
@@ -2103,7 +2110,7 @@ export class Game {
       g.rig.group.visible = fade > 0.01;
     }
     // 晨光微亮
-    this.renderer.toneMappingExposure = Game.BASE_EXPOSURE + smooth(3.2, 5.0) * 0.34;
+    this.renderer.toneMappingExposure = this.baseExposure + smooth(3.2, 5.0) * 0.34;
     this.hemi.intensity = this.theme.hemiIntensity + smooth(3.2, 5.0) * 0.22;
     if (this.mapId === 'castle' && t > 3.55 && t < 3.75) this.lightningLevel = 0.85;
     if (t >= 5.2) this.finishWinCine();
@@ -4237,7 +4244,7 @@ export class Game {
     this.jumpscareT = 0;
     this.jumpscareGhost = null;
     for (const g of this.ghosts) g.rig.faceFull.visible = false;
-    this.renderer.toneMappingExposure = Game.BASE_EXPOSURE;
+    this.renderer.toneMappingExposure = this.baseExposure;
     this.vy = 0;
     this.grounded = true;
     this.jumpGroundY = 0;
@@ -6102,9 +6109,9 @@ export class Game {
         // 坏死灯管只剩微光（按相位确定性分配）：医院约四成；学校约两成，
         // 另有一成电压不稳频闪——光池明暗交替才有纵深（十四樓式）
         const dead = ((phase * 12.9898) % 1 + 1) % 1;
-        if (this.mapId === 'school') {
-          if (dead < 0.2) level *= 0.08;
-          else if (dead < 0.32) level *= 0.45 + 0.55 * Math.abs(Math.sin(t * 23 + phase * 31));
+        if (this.mapId === 'school') { // 昏暗轮:约三成半坏死微光、一成半频闪,灯间大段黑暗
+          if (dead < 0.35) level *= 0.08;
+          else if (dead < 0.5) level *= 0.45 + 0.55 * Math.abs(Math.sin(t * 23 + phase * 31));
         } else if (dead < 0.4) level *= 0.1;
         if (distNow < 8) level *= 0.8 + Math.sin(t * 39 + phase * 5) * 0.2;
         light.intensity = this.theme.lampIntensity * level * dimFactor;
@@ -6253,7 +6260,7 @@ export class Game {
     // 突脸/结算调暗：曝光骤降、环境光压到 1/4，暗角由 App 层收拢
     const darkPhase = this.phase === 'jumpscare' || this.phase === 'gameover';
     const exposureTarget = this.phase === 'jumpscare' ? 0.55
-      : this.phase === 'gameover' ? 0.72 : Game.BASE_EXPOSURE;
+      : this.phase === 'gameover' ? 0.72 : this.baseExposure;
     this.renderer.toneMappingExposure +=
       (exposureTarget - this.renderer.toneMappingExposure) * Math.min(1, dt * 14);
     // 躲藏时手电熄灭，微提环境光让门缝外走廊/怪物可辨（眼睛适应黑暗）
@@ -6411,7 +6418,7 @@ export class Game {
     this.lightningLevel = level;
     const th = this.theme;
     this.hemi.intensity = th.hemiIntensity + level * 1.5;
-    this.moon.intensity = 0.16 + level * 2.4;
+    this.moon.intensity = (this.mapId === 'school' ? 0.07 : 0.16) + level * 2.4; // 学校昏暗轮:月光底压暗,闪电骤亮保留
     this.moon.color.setHex(level > 0.05 ? 0xdfeaff : 0x54687e);
     const bg = this.scene.background as THREE.Color;
     bg.setHex(th.fogColor).lerp(this.tmpLightningSky, level * 0.75); // 天空骤亮

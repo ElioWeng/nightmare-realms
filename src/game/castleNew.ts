@@ -143,7 +143,7 @@ function makeMats(b: Builder): CastleMats {
       side: THREE.DoubleSide,
     }),
     glowAmber: new THREE.MeshStandardMaterial({
-      color: 0x3a2410, emissive: 0xff9a3c, emissiveIntensity: 1.5, roughness: 0.6,
+      color: 0x3a2410, emissive: 0xff9a3c, emissiveIntensity: 0.55, roughness: 0.6, // 古堡极暗轮:琥珀自发光压低
     }),
     earth: new THREE.MeshStandardMaterial({ color: 0x171613, roughness: 1 }),
     leaf: new THREE.MeshStandardMaterial({ color: 0x1c2617, roughness: 1 }),

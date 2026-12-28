@@ -30,7 +30,7 @@ export const MODEL_CONFIG: { monsterUrl: string; props: PropModelConfig[] } = {
 };
 
 /** 构建版本号：与 public/sw.js VERSION 同步 bump，主页可见，方便确认真机拿到新版 */
-export const BUILD_VERSION = 'v19';
+export const BUILD_VERSION = 'v20';
 
 /** 古堡尺寸常量（单位：米） */
 export const CASTLE = {
@@ -110,13 +110,13 @@ export const MAPS: Record<MapId, MapTheme> = {
     hideName: '衣柜',
     noteName: '纸条',
     doorName: '正门',
-    fogColor: 0x020303, // 非常暗轮(Ma:古堡太亮了/我要非常暗):夜色沉黑
-    fogDensity: 0.03, // 雾加重:走廊纵深渐黑,远端融进黑暗
-    hemiSky: 0x141e22, // 冷青天光压暗
-    hemiGround: 0x040302,
-    hemiIntensity: 0.12, // 环境光砍到四成:靠手电圈+烛火小光池布光,圈外基本黑
+    fogColor: 0x010202, // 极暗轮(Ma v19后:还是不够暗):夜色近纯黑
+    fogDensity: 0.036, // 雾再加重:纵深更快融进纯黑
+    hemiSky: 0x0a1216, // 冷青天光近乎零
+    hemiGround: 0x020201,
+    hemiIntensity: 0.03, // 环境光近乎零:只留手电圈+烛边一小圈,圈外纯黑
     lampColor: 0xe6b184, // 烛火本色暖(小面积,不温馨化)
-    lampIntensity: 3.0, // 烛光池大幅压低:烛边一小圈亮,烛间大段黑(decay=2)
+    lampIntensity: 1.2, // 烛光池再砍大半:烛边一小圈亮,烛间纯黑(decay=2)
     flashColor: 0xdcecf5, // 手电冷白
     floors: 3,
   },

@@ -507,6 +507,7 @@ export class Game {
 
   constructor(container: HTMLElement, cb: Callbacks, initialMap: MapId = 'castle') {
     this.cb = cb;
+    (window as unknown as { __THREE?: typeof THREE }).__THREE = THREE; // 审计脚本射线检测用
     this.renderer = new THREE.WebGLRenderer({
       antialias: !this.isAndroidNative,
       powerPreference: this.isAndroidNative ? 'default' : 'high-performance',
@@ -4615,7 +4616,7 @@ export class Game {
       if (c.maxY <= feetY + (c.tag === 'stairbody' && !airborne ? 0.45 : airborne ? 0.03 : 0.38)) continue;
       if (c.minY >= feetY + height - 0.02) continue; // 完全在头顶之上
       if (airborne && c.tag === 'rail' && feetY > this.jumpGroundY + 0.5) continue; // 跳起收腿翻栏杆
-      if (!airborne && !c.blocksSight && c.maxY <= feetY + 0.92) continue; // 地面自动迈上低家具
+      if (!airborne && !c.blocksSight && c.tag !== 'rail' && c.maxY <= feetY + 0.92) continue; // 地面自动迈上低家具
       const [cx, cz] = colliderClosest(c, x, z);
       const dx = x - cx, dz = z - cz;
       if (dx * dx + dz * dz < r * r) return true;
@@ -4632,7 +4633,7 @@ export class Game {
       if (c.maxY <= feetY + (c.tag === 'stairbody' && !airborne ? 0.45 : airborne ? 0.03 : 0.38)) continue;
       if (c.minY >= feetY + height - 0.02) continue;
       if (airborne && c.tag === 'rail' && feetY > this.jumpGroundY + 0.5) continue;
-      if (!airborne && !c.blocksSight && c.maxY <= feetY + 0.92) continue;
+      if (!airborne && !c.blocksSight && c.tag !== 'rail' && c.maxY <= feetY + 0.92) continue;
       const [cx, cz] = colliderClosest(c, x, z);
       const d = Math.hypot(x - cx, z - cz);
       if (d < r) pen = Math.max(pen, r - d);
@@ -5010,7 +5011,7 @@ export class Game {
         const moved = Math.hypot(this.player.x - startX, this.player.z - startZ);
         const want = Math.hypot(vx, vz) * sdt;
         if (want > 0.001 && moved < want * 0.3) {
-          for (const deg of [35, -35, 60, -60, 85, -85]) {
+          for (const deg of [35, -35, 60, -60, 85, -85, 90, -90, 120, -120]) { // 含绕栏杆端头角的切向/回退滑行
             const a = (deg * Math.PI) / 180;
             const ca = Math.cos(a), sa = Math.sin(a);
             const sx2 = (vx * ca - vz * sa) * sdt;

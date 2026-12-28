@@ -1252,21 +1252,36 @@ export class Builder {
     const leaf = new THREE.Mesh(mergeGeometries(geos)!, leafMat);
     leaf.castShadow = true; leaf.receiveShadow = true;
     pivot.add(leaf);
-    // 门框填充:洞口比门扇宽/高的部分用门框+门楣补齐(无缝隙,门扇正常尺寸)
+    // 门框填充:洞口比门扇宽/高的部分用门框+门楣补齐(门扇正常尺寸)
+    // Ma 12-28 12:29「每个门都有缝隙」:门扇枢轴偏出墙面0.24m,旧填充深仅0.3m
+    // 在墙内,叶边与门框间留5cm深斜视通缝(105食堂门顶/侧透视房间)。
+    // 修:填充加深到0.46m + 叶边全深门洞衬板(侧/顶)贴住叶边封斜视,只留毫米门缝。
     const frameMat = this.hosp || this.school ? this.mats.iron : this.mats.darkWood;
     const jamb = (off: number, jw: number) => {
       if (jw < 0.03) return;
-      const jm = new THREE.Mesh(new THREE.BoxGeometry(Math.abs(tx) > 0.5 ? jw : 0.3, holeH, Math.abs(tz) > 0.5 ? jw : 0.3), frameMat);
+      const jm = new THREE.Mesh(new THREE.BoxGeometry(Math.abs(tx) > 0.5 ? jw : 0.46, holeH, Math.abs(tz) > 0.5 ? jw : 0.46), frameMat);
       jm.position.set(x + tx * off, y + holeH / 2, z + tz * off);
       this.group.add(jm);
     };
     jamb(-(leafW / 2 + (width - leafW) / 4), (width - leafW) / 2);
     jamb(leafW / 2 + (width - leafW) / 4, (width - leafW) / 2);
     if (holeH - h > 0.03) { // 门楣/亮子填充
-      const tr = new THREE.Mesh(new THREE.BoxGeometry(Math.abs(tx) > 0.5 ? width : 0.3, holeH - h, Math.abs(tz) > 0.5 ? width : 0.3), frameMat);
+      const tr = new THREE.Mesh(new THREE.BoxGeometry(Math.abs(tx) > 0.5 ? width : 0.46, holeH - h, Math.abs(tz) > 0.5 ? width : 0.46), frameMat);
       tr.position.set(x, y + (h + holeH) / 2, z);
       this.group.add(tr);
     }
+    // 门洞衬板:内面与叶边齐平,深度盖过叶面(枢轴偏0.24+叶厚),斜视无通缝
+    for (const sgn of [1, -1]) {
+      const off = sgn * (leafW / 2 + 0.03);
+      const rv = new THREE.Mesh(new THREE.BoxGeometry(
+        Math.abs(tx) > 0.5 ? 0.06 : 0.46, h + 0.06, Math.abs(tz) > 0.5 ? 0.06 : 0.46), frameMat);
+      rv.position.set(x + tx * off, y + (h + 0.06) / 2, z + tz * off);
+      this.group.add(rv);
+    }
+    const rvTop = new THREE.Mesh(new THREE.BoxGeometry(
+      Math.abs(tx) > 0.5 ? leafW + 0.12 : 0.46, 0.06, Math.abs(tz) > 0.5 ? leafW + 0.12 : 0.46), frameMat);
+    rvTop.position.set(x, y + h + 0.03, z);
+    this.group.add(rvTop);
     if (this.school) {
       this.schoolDoorDetail(pivot, w, h, label);
       if (label) {

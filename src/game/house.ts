@@ -22,6 +22,9 @@ export function houseGroundCandidates(x: number, z: number, standables: { cx: nu
     const idx = Math.min(19, Math.floor(u * 20));
     out = [F + u * F, F + (idx + 1) * 0.2];
   }
+  // 梯顶两侧中间踏步(顶面7.45):斜走在踏面6.8处侧跨时先迈上踏步再上2F楼板8,
+  // 否则高差1.2m超过迈步容差会沿楼板边缘掉回1F
+  if (z >= -6.25 && z <= -4.0 && ((x >= 3.4 && x <= 4.45) || (x >= 0.85 && x <= 1.9))) out.push(7.45);
   if (x >= 1.8 && x <= 7.8 && z >= 4.92 && z <= 6.28) {
     const u = Math.min(1, Math.max(0, (x - 1.8) / 6));
     const idx = Math.min(19, Math.floor(u * 20));
@@ -338,9 +341,10 @@ export function buildHouse(b: Builder): CastleData {
   b.box(1.6, 2.0, 0.5, m.books, 7.65, F + 1.0, -5.2, { collide: true, blocksSight: true, ry: Math.PI / 2 });
   lamp(5.7, F + 2.55, -2.6, true);
   b.box(1.0, 1.95, 0.85, m.iron, 7.4, F + 0.98, 1.95, { collide: true, blocksSight: true, shadow: true }); // 冰箱
-  b.replaceable(b.box(1.8, 0.92, 0.85, m.iron, 6.35, F + 0.46, 4.45, { collide: true, shadow: true })); // 灶台(程序版,东侧留B1梯出口道)
-  b.scanned('electric_stove', 6.35, F, 4.45, { ry: Math.PI, targetH: 0.9, darken: 0.88 });
-  b.box(1.1, 0.9, 0.8, m.darkWood, 5.0, F + 0.45, 4.45, { collide: true, shadow: true }); // 灶旁橱柜
+  // 灶台西移+B1梯顶出口落地区(x>6.3,z<4.95)清空:旧位置灶台正堵出口,斜走卡死
+  b.replaceable(b.box(1.8, 0.92, 0.85, m.iron, 5.35, F + 0.46, 4.45, { collide: true, shadow: true })); // 灶台(程序版)
+  b.scanned('electric_stove', 5.35, F, 4.45, { ry: Math.PI, targetH: 0.9, darken: 0.88 });
+  b.box(1.1, 0.9, 0.8, m.darkWood, 7.45, F + 0.45, 3.1, { collide: true, shadow: true }); // 橱柜移东墙(避出口)
   b.replaceable(b.box(0.5, 1.9, 1.5, m.darkWood, 7.68, F + 0.95, -3.3, { collide: true, blocksSight: true, shadow: true })); // 餐厅边柜(程序版)
   b.scanned('vintage_cabinet_01', 7.62, F, -3.3, { ry: -Math.PI / 2, targetH: 1.9, darken: 0.85 });
   b.box(1.9, 1.85, 0.5, m.darkWood, 4.35, F + 0.93, 3.6, { collide: true, blocksSight: true, shadow: true, ry: Math.PI / 2 }); // 杂物货架
@@ -446,27 +450,35 @@ export function buildHouse(b: Builder): CastleData {
     b.box(0.32, topB, 1.3, m.stone, xc, topB / 2, 5.6, { shadow: true }); // B1梯实心梯身
     b.box(0.34, 0.045, 1.34, m.floor, xc, topB - 0.022, 5.6);
     // 栏杆（Ma截图:实心侧墙像大木梁挡视线）:低踢脚+细立柱+扶手,碰撞仍挡人
-    if (i < 17) for (const sx of [1.86, 3.44]) { // 顶部3级留侧出口上2F楼板
+    // 梯顶侧出口（Ma 12-28 12:28「二楼还是挡住了」）：旧版栏杆到17级，
+    // 栏杆端与北墙碰撞把出口夹成中心仅0.18m的缝，斜走必卡、楼板边缘像台子。
+    // 栏杆退到14级以下（踏面≥7.0m起侧边全开，跨上2F楼板高差≤1m自动迈上），
+    // 出口净宽约0.75m；再往南开会因楼板高差>1m掉回1F，故14级为止。
+    if (i < 14) for (const sx of [1.86, 3.44]) {
       b.box(0.07, 0.16, 0.32, m.darkWood, sx, top2 + 0.08, zc, { shadow: true });
       b.box(0.045, 0.82, 0.045, m.darkWood, sx, top2 + 0.52, zc, { shadow: true });
-      b.invisibleCollider(sx - 0.06, sx + 0.06, zc - 0.17, zc + 0.17, top2, top2 + 0.95);
+      b.invisibleCollider(sx - 0.06, sx + 0.06, zc - 0.17, zc + 0.17, top2, top2 + 0.95, 'rail');
     }
     b.box(0.32, 0.16, 0.07, m.darkWood, xc, topB + 0.08, 6.26, { shadow: true });
     b.box(0.045, 0.82, 0.045, m.darkWood, xc, topB + 0.52, 6.26, { shadow: true });
-    b.invisibleCollider(xc - 0.17, xc + 0.17, 6.2, 6.32, topB, topB + 0.95);
-    if (i < 15) {
+    b.invisibleCollider(xc - 0.17, xc + 0.17, 6.2, 6.32, topB, topB + 0.95, 'rail');
+    if (i < 14) { // B1梯顶北侧出口同理：踏面≥3.0m起全开
       b.box(0.32, 0.16, 0.07, m.darkWood, xc, topB + 0.08, 4.94, { shadow: true });
       b.box(0.045, 0.82, 0.045, m.darkWood, xc, topB + 0.52, 4.94, { shadow: true });
-      b.invisibleCollider(xc - 0.17, xc + 0.17, 4.88, 5.0, topB, topB + 0.95);
-    } // 顶部北侧出口
+      b.invisibleCollider(xc - 0.17, xc + 0.17, 4.88, 5.0, topB, topB + 0.95, 'rail');
+    }
   }
-  // 斜扶手（跟坡度）+ 立柱
-  const rail2 = b.box(0.055, 0.055, 6.6, m.darkWood, 1.86, F + 2.92, -3.25, { shadow: true });
+  // 梯顶两侧中间踏步(与地面候选7.45对应):木踏板+托座,斜跨不掉层
+  for (const lx of [3.9, 1.4]) {
+    b.box(0.95, 0.38, 2.25, m.darkWood, lx, 7.26, -5.12, { shadow: true });
+    b.box(0.99, 0.045, 2.29, m.floor, lx, 7.472, -5.12);
+  }
+  // 斜扶手（跟坡度，只到栏杆端头，梯顶出口上方不悬扶手挡头）
+  const rail2 = b.box(0.055, 0.055, 5.35, m.darkWood, 1.86, F + 2.25, -2.2, { shadow: true });
   rail2.rotation.x = Math.atan2(F, 6);
-  const rail2b = b.box(0.055, 0.055, 6.6, m.darkWood, 3.44, F + 2.92, -3.25, { shadow: true });
+  const rail2b = b.box(0.055, 0.055, 5.35, m.darkWood, 3.44, F + 2.25, -2.2, { shadow: true });
   rail2b.rotation.x = Math.atan2(F, 6);
-  b.invisibleCollider(1.75, 3.55, -6.5, -6.15, F * 2 - 0.6, F * 2 + 3); // 梯顶北墙防穿
-  b.invisibleCollider(7.75, 8.1, 4.85, 6.35, F - 0.6, F + 3); // B1梯顶东墙防穿
+  // 梯顶北墙/B1梯顶东墙本身有碰撞，不再叠加更宽的隐形碰撞夹窄出口
   // 红色锚点(全图只作锚点):红蜡烛簇/红布帘/血手印墙
   const redMat = new THREE.MeshStandardMaterial({ color: 0x7a1418, roughness: 0.55, emissive: 0x2a0204 });
   for (const [cx, cy, cz] of [[-5.85, F + 1.0, -4.55], [-4.55, F + 1.0, -5.25], [-3.85, F * 2 + 1.05, -2.35]] as const) {
@@ -490,7 +502,7 @@ export function buildHouse(b: Builder): CastleData {
   const hand = new THREE.Mesh(new THREE.CircleGeometry(0.22, 12), bloodMat);
   hand.position.set(-1.58, F + 1.55, -3.44); anomaly.add(hand);
   b.group.add(anomaly);
-  const railB = b.box(7.3, 0.08, 0.08, m.iron, 4.8, 2.95, 4.94, { shadow: true });
+  const railB = b.box(5.23, 0.08, 0.08, m.iron, 3.98, 2.4, 4.94, { shadow: true }); // 北扶手只到出口端头
   railB.rotation.z = Math.atan2(F, 6);
   const railBb = b.box(7.3, 0.08, 0.08, m.iron, 4.8, 2.95, 6.26, { shadow: true });
   railBb.rotation.z = Math.atan2(F, 6);

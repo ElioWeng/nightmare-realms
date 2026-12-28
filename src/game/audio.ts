@@ -1217,6 +1217,18 @@ export class HorrorAudio {
     this.tone(55, 28, 1.6, 0.9, 'sine');
   }
 
+  /** 拐角假女鬼突脸：短促尖叫+重击（比真抓突脸短、轻，约0.7秒收尾，不盖过真女鬼） */
+  fakeGhostSting() {
+    if (!this.ctx) return;
+    this.playVoice('scream', 0.9, 0, false, false, true);
+    this.tone(1650, 2650, 0.12, 0.13, 'sawtooth');
+    this.tone(2650, 820, 0.55, 0.14, 'sawtooth', 0, 0.1);
+    this.tone(2806, 870, 0.55, 0.06, 'sawtooth', 0, 0.1); // 小二度撕裂副层
+    this.noiseBurst(0.5, 'highpass', 1100, 0.3);
+    this.noiseBurst(0.7, 'lowpass', 220, 0.5);
+    this.tone(62, 30, 0.85, 0.65, 'sine'); // 低频重击
+  }
+
   /** 合闸/狂暴尖啸：远处一声撕裂尖叫，14 秒冷却防警报轮次叠叫。 */
   rageScream() {
     if (!this.ctx) return;

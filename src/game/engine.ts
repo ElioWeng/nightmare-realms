@@ -363,6 +363,20 @@ export class Game {
   private lastKeyLayoutKey = ''; // 上一局钥匙布局组合，避免连着两局一模一样
   private silhouette: MonsterRig | null = null; // 远处剪影事件（非实体不抓人）
   private silhouetteT = 0;
+  // 拐角假女鬼（Ma 2026-12-28 17:01「每张地图有的拐角加一些假的女鬼，突脸吓一下」）：
+  // 四图走廊拐角/楼梯转角/门口盲区触发点，玩家转过拐角朝向现身位时近距离突脸
+  // +尖叫重击，约0.85秒消散。不抓人/不挡路/无碰撞/不进小地图与追击系统；
+  // 每点长冷却+随机概率、全局冷却防连环；真女鬼在附近/躲柜/通关动画时不触发。
+  // 联机各玩家本地独立触发（不占网络同步，队友在别处不会被隔空吓）。
+  private fakeGhostPts: {
+    trigger: [number, number, number]; spawn: [number, number, number];
+    cooldownLeft: number; attemptCd: number; fired: number;
+  }[] = [];
+  private fakeGhostT = -1; // 突脸进行中计时（<0 未触发）
+  private fakeGhostGlobalCd = 0;
+  private fakeGhostFrom = new THREE.Vector3();
+  private fakeGhostTo = new THREE.Vector3();
+  private fakeGhostCount = 0;
   private audio = new HorrorAudio();
   private cb: Callbacks;
   private clock = new THREE.Clock();
@@ -4255,6 +4269,7 @@ export class Game {
     this.candleDim = 0;
     this.clearDownedState();
     this.eventTimer = 25 + Math.random() * 25;
+    this.resetFakeGhosts(); // 拐角假女鬼点位按当前地图重置（本地触发）
     this.applyKeyLayout(ghostSpawnSeed); // 每局钥匙位置随机（联机房主种子全队一致）
     for (const n of this.castle.notes) {
       n.taken = false;
@@ -5168,6 +5183,162 @@ export class Game {
   }
 
   /** 压迫感 / 随机环境事件（阅读纸条时不推进）；手电无限电量 */
+  /** 四图拐角假女鬼触发点：[trigger, spawn]（trigger=玩家转过拐角的位置，spawn=盲区现身位） */
+  private fakeGhostTable(): [number, number, number, number, number, number][] {
+    switch (this.mapId) {
+      case 'school': return [
+        [-21.5, 0, -6.5, -21.5, 0, -9.8],   // 1F 西走廊转北走廊拐角
+        [21.5, 4, 8, 21.5, 4, 11],          // 2F 东走廊南端楼梯口
+        [24, 8, -9.75, 27.5, 8, -9.75],     // 3F 北走廊东端
+        [0, 12, -9.8, 0, 12, -13.5],        // 4F 北中央楼梯口
+        [-24, 16, -9.75, -27.5, 16, -9.75], // 5F 北走廊西端
+      ];
+      case 'castle': return [
+        [-24.5, 0, 8.25, -27.5, 0, 8.25],   // 1F 西南塔梯门口盲区
+        [24.5, 0, -16.25, 27.5, 0, -16.25], // 1F 东北塔梯门口盲区
+        [0, 5.4, -13.2, 0, 5.4, -16.8],     // 2F 中央大楼梯口
+        [-18.8, 5.4, 4.8, -18.8, 5.4, 1.6], // 2F 西庭院连廊拐角
+        [24.5, 10.8, 8.25, 27.5, 10.8, 8.25], // 3F 东南塔梯门口盲区
+      ];
+      case 'hospital': return [
+        [-25, 0, 8, -27.3, 0, 8],           // 1F 南走廊西端（西南梯口）
+        [-25, 0, -8, -27.3, 0, -8],         // 1F 北走廊西端（西北梯口）
+        [-13, 4, -3.5, -16.2, 4, -3.5],     // 2F 医护更衣室门口盲区
+        [25, 4, -8, 27.3, 4, -8],           // 2F 北走廊东端（东北梯口）
+        [25, 8, 8, 27.3, 8, 8],             // 3F 南走廊东端（东南梯口）
+      ];
+      case 'house': return [
+        [-2.9, 4, 2.6, -2.9, 4, 5.4],       // 1F 后门走廊深处
+        [-2.9, 4, 4.8, -5.2, 4, 5.2],       // 1F 书房门口盲区
+        [0.6, 8, -4.6, 2.65, 8, -5.65],     // 2F 楼梯顶平台转角
+        [-4.8, 8, -0.85, -7.3, 8, -0.85],   // 2F 走廊西端
+        [2.5, 0, 3.2, 6.8, 0, 0.8],         // B1 地下室深处
+      ];
+    }
+  }
+
+  private resetFakeGhosts() {
+    this.fakeGhostPts = this.fakeGhostTable().map(([tx, ty, tz, sx, sy, sz]) => ({
+      trigger: [tx, ty, tz] as [number, number, number],
+      spawn: [sx, sy, sz] as [number, number, number],
+      cooldownLeft: 0, attemptCd: 0, fired: 0,
+    }));
+    this.fakeGhostT = -1;
+    this.fakeGhostGlobalCd = 0;
+    this.fakeGhostCount = 0;
+    if (this.silhouette) {
+      this.silhouette.group.visible = false;
+      this.silhouette.faceFull.visible = false;
+    }
+    this.silhouetteT = 0;
+  }
+
+  /** 假女鬼能否触发（真鬼附近/躲柜/读线索/倒地/通关动画/开局12秒内一律不吓） */
+  private fakeGhostBlocked(): boolean {
+    if (this.phase !== 'playing' || this.hiddenIn || this.selfDowned || this.readingNote) return true;
+    if (this.winCineT >= 0 || this.elapsed < 12 || this.fakeGhostT >= 0) return true;
+    if (this.ghosts.length && this.monsterDist() < 10) return true; // 真女鬼在附近不叠吓
+    if (this.ghosts.some((g) => g.state === 'chase' && g.pos.distanceTo(this.player) < 16)) return true;
+    return false;
+  }
+
+  private fireFakeGhost(idx: number): boolean {
+    const pt = this.fakeGhostPts[idx];
+    if (!pt || !this.silhouette || pt.cooldownLeft > 0 || this.fakeGhostBlocked()) return false;
+    const [sx, sy, sz] = pt.spawn;
+    const rig = this.silhouette;
+    this.fakeGhostFrom.set(sx, sy + 0.14, sz);
+    // 向玩家扑近 0.45m（不贴到镜头里、不穿墙：扑近量小于现身距离下限）
+    const dx = this.player.x - sx, dz = this.player.z - sz;
+    const dl = Math.hypot(dx, dz) || 1;
+    this.fakeGhostTo.set(sx + (dx / dl) * 0.45, sy + 0.14, sz + (dz / dl) * 0.45);
+    rig.group.position.copy(this.fakeGhostFrom);
+    rig.group.rotation.set(0, Math.atan2(dx, dz), 0); // 正面朝玩家
+    rig.head.rotation.set(0.02, 0, 0.5); // 歪头正脸
+    rig.armR.rotation.set(-1.55, 0, 0.16); // 双臂前伸扑脸
+    rig.armL.rotation.set(-1.35, 0, -0.5);
+    rig.body.rotation.x = 0.32;
+    rig.facePeek.visible = false;
+    rig.faceFull.visible = true; // 整张惨白脸（发缝大开）
+    rig.mouth.scale.y = 1.7;
+    rig.eyeLight.intensity = 2.6;
+    rig.setGhostOpacity(1);
+    rig.group.visible = true;
+    this.fakeGhostT = 0;
+    pt.cooldownLeft = 75 + Math.random() * 60; // 每点长冷却 75~135 秒
+    pt.fired++;
+    this.fakeGhostCount++;
+    this.fakeGhostGlobalCd = 35; // 全局冷却防连环轰炸
+    this.audio.fakeGhostSting();
+    return true;
+  }
+
+  private updateFakeGhost(dt: number) {
+    if (this.fakeGhostGlobalCd > 0) this.fakeGhostGlobalCd -= dt;
+    for (const pt of this.fakeGhostPts) {
+      if (pt.cooldownLeft > 0) pt.cooldownLeft -= dt;
+      if (pt.attemptCd > 0) pt.attemptCd -= dt;
+    }
+    // 突脸进行中：扑近+抽动，0.55秒后开始消散，0.85秒全消
+    if (this.fakeGhostT >= 0 && this.silhouette) {
+      this.fakeGhostT += dt;
+      const t = this.fakeGhostT;
+      const rig = this.silhouette;
+      const lunge = Math.min(1, t / 0.16);
+      rig.group.position.lerpVectors(this.fakeGhostFrom, this.fakeGhostTo, lunge * lunge);
+      if (Math.sin(t * 41) > 0.88) rig.group.position.x += 0.03; // 抽帧横跳
+      rig.head.rotation.z = 0.5 + Math.sin(t * 13) * 0.14;
+      const fade = t < 0.55 ? 1 : Math.max(0, 1 - (t - 0.55) / 0.3);
+      rig.setGhostOpacity(fade);
+      rig.eyeLight.intensity = 2.6 * fade;
+      if (t >= 0.85) {
+        this.fakeGhostT = -1;
+        rig.group.visible = false;
+        rig.faceFull.visible = false;
+        rig.facePeek.visible = true;
+      }
+      return;
+    }
+    if (this.fakeGhostBlocked() || this.fakeGhostGlobalCd > 0) return;
+    const fx = -Math.sin(this.yaw), fz = -Math.cos(this.yaw);
+    for (let i = 0; i < this.fakeGhostPts.length; i++) {
+      const pt = this.fakeGhostPts[i];
+      if (pt.cooldownLeft > 0 || pt.attemptCd > 0) continue;
+      const [tx, ty, tz] = pt.trigger;
+      if (Math.abs(this.player.y - ty) > 1.6) continue;
+      if (Math.hypot(this.player.x - tx, this.player.z - tz) > 2.3) continue; // 转过拐角进入触发区
+      const [sx, sy, sz] = pt.spawn;
+      const dx = sx - this.player.x, dz = sz - this.player.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist < 1.1 || dist > 3.6) continue; // 近距离突脸，不远闪不贴脸穿模
+      if ((fx * dx + fz * dz) / (dist || 1) < 0.5) continue; // 朝向它才吓（背对不吓）
+      if (!hasLineOfSight(this.castle.colliders, this.player.x, this.player.y, this.player.z, sx, sy, sz)) continue;
+      // 随机概率：不是每次过拐角都吓；没吓中也进尝试冷却，不站着反复掷
+      pt.attemptCd = 18 + Math.random() * 20;
+      if (Math.random() < 0.5) this.fireFakeGhost(i);
+      break;
+    }
+  }
+
+  /** 测试/审计用：假女鬼点位与状态（force 绕过概率与开局等待，但尊重每点冷却） */
+  fakeGhostDebug() {
+    return {
+      map: this.mapId, active: this.fakeGhostT >= 0, count: this.fakeGhostCount,
+      globalCd: +this.fakeGhostGlobalCd.toFixed(1),
+      points: this.fakeGhostPts.map((p) => ({
+        trigger: p.trigger, spawn: p.spawn,
+        cooldownLeft: +p.cooldownLeft.toFixed(1), fired: p.fired,
+      })),
+    };
+  }
+  forceFakeGhost(idx: number): boolean {
+    const saved = this.elapsed;
+    if (this.elapsed < 12) this.elapsed = 12; // 测试绕过开局等待；冷却/躲柜/真鬼附近仍尊重
+    const ok = this.fireFakeGhost(idx);
+    this.elapsed = saved;
+    return ok;
+  }
+
   private updateSurvival(dt: number) {
     // 压迫感：躲藏中 / 黑暗远离烛光上升，亮光或烛光附近下降（Amnesia 式表现，不致死）
     const nearCandle = this.castle.candles.some(
@@ -5195,7 +5366,7 @@ export class Game {
 
   private randomEvent() {
     const roll = Math.random();
-    if (roll < 0.13 && this.silhouette && this.silhouetteT <= 0) {
+    if (roll < 0.13 && this.silhouette && this.silhouetteT <= 0 && this.fakeGhostT < 0) {
       // 远处女鬼剪影一闪而过（非实体、不抓人、1.4 秒消失）
       const cands = this.castle.waypoints.filter((w) => {
         const d = Math.hypot(w.x - this.player.x, w.z - this.player.z);
@@ -6497,6 +6668,7 @@ export class Game {
         this.updatePuzzle(dt);
         this.updateQuest(dt);
         this.updateSurvival(dt);
+        this.updateFakeGhost(dt); // 拐角假女鬼突脸（本地触发，不抓人不挡路）
       }
       const dist = this.monsterDist();
       this.danger = clamp(1 - dist / 15, 0, 1);
@@ -6552,7 +6724,7 @@ export class Game {
           }
         }
       }
-      if (this.silhouetteT > 0) {
+      if (this.silhouetteT > 0 && this.fakeGhostT < 0) {
         this.silhouetteT -= dt;
         if (this.silhouette) {
           this.silhouette.setGhostOpacity(Math.max(0, Math.min(0.8, this.silhouetteT)));

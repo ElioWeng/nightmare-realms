@@ -625,10 +625,10 @@ export function buildSchool(b: Builder): CastleData {
   // ---------- 楼梯（双跑折返，实体台阶+栏杆） ----------
   // 踏步/平台/斜底板全水泥（与室内主体同一套 concrete PBR，冷灰放大重复防木纹感），扶手生锈铁
   const stairConc = repeatMat(m.plaster, 1.3, 0.65);
-  stairConc.color.setHex(0xb8c0c0);
-  stairConc.roughness = 0.93;
+  stairConc.color.setHex(0x495353); // 斜底板/梯身做旧压暗，手电下不整片亮白（同医院斜板）
+  stairConc.roughness = 0.96;
   const stairConcTop = repeatMat(m.floor, 1.1, 0.55);
-  stairConcTop.color.setHex(0xaeb6b6);
+  stairConcTop.color.setHex(0x5d6868);
   stairConcTop.roughness = 0.92;
   const stairIron = m.iron;
   for (const s of STAIRS) {

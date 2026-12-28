@@ -96,6 +96,7 @@ interface HospMats {
   blue: THREE.MeshStandardMaterial; amber: THREE.MeshStandardMaterial;
   carton: THREE.MeshStandardMaterial; rubber: THREE.MeshStandardMaterial;
   stair: THREE.MeshStandardMaterial; stairTop: THREE.MeshStandardMaterial;
+  soffit: THREE.MeshStandardMaterial; stairSide: THREE.MeshStandardMaterial;
 }
 function makeMats(b: Builder): HospMats {
   return {
@@ -118,8 +119,12 @@ function makeMats(b: Builder): HospMats {
     amber: new THREE.MeshStandardMaterial({ color: 0xb07a2e, roughness: 0.65 }),
     carton: new THREE.MeshStandardMaterial({ color: 0x8a7a5e, roughness: 0.95 }),
     rubber: b.matteBlack,
-    stair: new THREE.MeshStandardMaterial({ color: 0x5d6864, roughness: 0.92 }),
-    stairTop: new THREE.MeshStandardMaterial({ color: 0x7d8a85, roughness: 0.88 }),
+    stair: new THREE.MeshStandardMaterial({ color: 0x3d4743, roughness: 0.95 }),
+    stairTop: new THREE.MeshStandardMaterial({ color: 0x525f5a, roughness: 0.92 }),
+    // 斜板底面/梯帮：做旧暗灰绿粗糙面（旧版 hm.white 亮白+低粗糙，手电一照整片
+    // 过曝发白像穿模，Ma 2026-12-28 17:00 西南梯真机截图）
+    soffit: new THREE.MeshStandardMaterial({ color: 0x10151a, roughness: 1, metalness: 0 }),
+    stairSide: new THREE.MeshStandardMaterial({ color: 0x0b1412, roughness: 1, metalness: 0 }),
   };
 }
 
@@ -256,6 +261,7 @@ export function buildHospital(b: Builder): CastleData {
     if (x1 - x0 < 0.05 || z1 - z0 < 0.05) return;
     const w = x1 - x0, d = z1 - z0;
     const side = repeatMat(m.plaster, Math.max(0.6, w / 3.2), 0.2);
+    side.color.setHex(0x79827e); side.roughness = 0.96; // 楼板侧边/底边做旧压暗，手电下不整片亮白
     const mats = [side, side,
       repeatMat(m.floor, Math.max(0.6, w / 2.4), Math.max(0.6, d / 2.4)),
       repeatMat(m.ceiling, Math.max(0.6, w / 2.6), Math.max(0.6, d / 2.6)),
@@ -467,14 +473,14 @@ export function buildHospital(b: Builder): CastleData {
     const ang = Math.atan2(2, runLen);
     const uMid = (ST.land + ST.runEnd) / 2;
     const [, zMid] = stairWorld(sx, sz, uMid, vc);
-    const soffit = new THREE.Mesh(new THREE.BoxGeometry(width, 0.14, slopeLen), hm.white);
+    const soffit = new THREE.Mesh(new THREE.BoxGeometry(width, 0.14, slopeLen), hm.soffit);
     soffit.position.set(cx, baseY + 1 - 0.22, zMid);
     soffit.rotation.x = -sz * dir * ang;
     soffit.receiveShadow = true;
     b.group.add(soffit);
     for (const vEdge of [v0 + 0.03, v1 - 0.03]) {
       const [ex] = stairWorld(sx, sz, 0, vEdge);
-      const stringer = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.42, slopeLen), hm.teal);
+      const stringer = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.42, slopeLen), hm.stairSide);
       stringer.position.set(ex, baseY + 1 - 0.05, zMid);
       stringer.rotation.x = -sz * dir * ang;
       b.group.add(stringer);
@@ -1505,15 +1511,21 @@ export function buildHospital(b: Builder): CastleData {
   }
 
   // ---------- 躲藏柜（Ma 12-27：医院走廊不要有衣柜）----------
-  // 原12个走廊/大厅更衣柜全部删除；只保留房内6个（每层2个，贴房间外墙，
-  // 不在走廊/大厅/门口），躲藏公平规则与柜内门禁卡照旧。
+  // 原12个走廊/大厅更衣柜全部删除；只保留房内6个（每层2个，贴房间墙，
+  // 不在走廊/大厅/门口/楼梯间），躲藏公平规则与柜内门禁卡照旧。
+  // ⚠️ 旧坐标 (±32.7, ±11) 是四角楼梯块内部——柜子悬在梯段上方穿楼板挡梯
+  // （Ma 2026-12-28 17:00 西南梯真机截图）。新坐标逐个落在真实房间内贴墙，
+  // 避开推车/病床/装饰柜/房门，柜前留躲藏进出空间。
   const wardrobes: Wardrobe[] = [];
   {
     const spots: [number, number, number, number][] = [
-      // [floor, x, z, facingAngle] facing 向量 = (sin, cos)，均为房间内
-      [0, -32.7, -11, Math.PI / 2], [0, 32.7, 11, -Math.PI / 2],
-      [1, -32.7, 11, Math.PI / 2], [1, 32.7, -11, -Math.PI / 2],
-      [2, -32.7, -11, Math.PI / 2], [2, 32.7, 11, -Math.PI / 2],
+      // [floor, x, z, facingAngle] facing 向量 = (sin, cos)
+      [0, -24, -6.45, 0],            // 1F 抢救一室北墙，朝南
+      [0, 24, 6.45, Math.PI],        // 1F 放射诊断室(东)南墙，朝北
+      [1, -15.55, -5.6, -Math.PI / 2], // 2F 医护更衣室(北)东墙，朝西
+      [1, 21, 6.45, Math.PI],        // 2F 血液透析室南墙，朝北
+      [2, -15.55, -5.6, -Math.PI / 2], // 3F 1号病房东墙，朝西
+      [2, 21, 6.45, Math.PI],        // 3F 4号病房南墙，朝北
     ];
     spots.forEach(([f, x, z, a], i) => {
       wardrobes.push(b.wardrobe(x, f * F, z, new THREE.Vector3(Math.sin(a), 0, Math.cos(a)), i));
@@ -1565,9 +1577,9 @@ export function buildHospital(b: Builder): CastleData {
       });
     }
     const lockerRooms = [
-      '1F 西侧房内更衣柜内', '1F 东侧房内更衣柜内',
-      '2F 西侧房内更衣柜内', '2F 东侧房内更衣柜内',
-      '3F 西侧房内更衣柜内', '3F 东侧房内更衣柜内',
+      '1F 抢救一室更衣柜内', '1F 放射诊断室更衣柜内',
+      '2F 医护更衣室更衣柜内', '2F 血液透析室更衣柜内',
+      '3F 1号病房更衣柜内', '3F 4号病房更衣柜内',
     ];
     const lockerFloors = [0, 0, 1, 1, 2, 2];
     wardrobes.forEach((w, i) => {
